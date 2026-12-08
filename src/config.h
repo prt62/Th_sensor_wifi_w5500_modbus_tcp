@@ -1,0 +1,73 @@
+#pragma once
+// ============================================================================
+//  config.h - saari compile-time settings ek jagah
+// ============================================================================
+#include <Arduino.h>
+
+#define FW_VERSION      "V18.0-MBTCP"
+#define DEVICE_BRAND    "Ajeevi"            // BT name / AP name / web page title me use hota hai
+#define DEVICE_MODEL    "AJV-IOT-TEM-001"
+#define NVS_NAMESPACE   "sensor_app"        // purane firmware wala hi namespace (settings compatible)
+
+// ---- Pins -----------------------------------------------------------------
+#define SENSOR_SDA      21
+#define SENSOR_SCL      22
+#define AM2301B_ADDR    0x38
+
+#define W5500_MOSI      23
+#define W5500_MISO      19
+#define W5500_SCLK      18
+#define W5500_CS        5
+#define W5500_RST       25
+
+#define LED_D3          14
+#define LED_D4          12
+#define WDT_DONE_PIN    33                  // TPL5010 DONE
+
+// ---- Sensor ---------------------------------------------------------------
+#define AVG_SAMPLES         5               // 5 samples * 2 sec = 10 sec average
+#define SENSOR_PERIOD_MS    2000UL
+#define SENSOR_CONV_MS      80UL
+#define SENSOR_INIT_WAIT_MS 20UL
+
+// ---- Modbus TCP -----------------------------------------------------------
+// Input register map (address = register number - 30001):
+//   30001 (addr 0) : Temperature, int16 signed, value = degC x 100
+//   30002 (addr 1) : Humidity,    uint16,       value = %RH x 10
+// FC 03 aur FC 04 dono isi table ko padhte hain.
+#define MB_REG_COUNT        2
+#define MB_DEFAULT_PORT     502
+#define MB_DEFAULT_UNIT     1
+#define MB_MAX_CLIENTS      4
+#define MB_RX_BUF           260             // MBAP(7) + max PDU(253)
+#define MB_IDLE_TIMEOUT_MS  60000UL
+#define MB_TEMP_INVALID     0x7FFF          // sensor fault par temperature register ki value
+#define MB_HUM_INVALID      0xFFFF          // sensor fault par humidity register ki value
+#define MB_DATA_MAX_AGE_MS  15000UL         // itni der naya reading na aaye to "invalid"
+
+// ---- Web config -----------------------------------------------------------
+#define WEB_PORT            80
+#define WEB_USER            "admin"
+#define HTTP_REQ_MAX        3072
+#define HTTP_BODY_MAX       1280
+#define HTTP_TIMEOUT_MS     5000UL
+#define WEB_AUTH_MAX_FAILS  5
+#define WEB_LOCK_BASE_MS    30000UL
+#define WEB_LOCK_MAX_MS     300000UL
+#define CSRF_TTL_MS         600000UL
+
+// ---- Bluetooth ------------------------------------------------------------
+#define AUTH_SESSION_MS     300000UL
+#define AUTH_MAX_FAILS      5
+#define BT_RX_MAX           128
+
+// ---- Network --------------------------------------------------------------
+#define WIFI_FAILOVER_MS      60000UL
+#define RESCUE_AP_TIMEOUT_MS  600000UL      // CONFIG# ke baad AP itni der chalega
+#define RESCUE_AP_CHANNEL     1
+
+// ---- Health / housekeeping ------------------------------------------------
+#define TASK_STALL_LIMIT_MS   60000UL       // net/bt task itni der chup to WDT feed band
+#define DAILY_RESTART_ENABLED 1
+#define DAILY_RESTART_MS      86400000UL
+#define LIVE_LOG_MAX_MS       300000UL

@@ -1,0 +1,27 @@
+#pragma once
+// Wi-Fi (lwIP) aur Ethernet (W5500) ko ek jaisa dikhane wali chhoti layer.
+// Modbus aur web server dono sirf Client& se kaam karte hain.
+// Ye saare objects SIRF net task use karta hai.
+#include <Arduino.h>
+#include <Client.h>
+#include <IPAddress.h>
+
+struct Conn
+{
+    Client   *c = nullptr;
+    IPAddress remote;
+    int       sock = -1; // W5500 socket id, lwIP ke liye -1
+};
+
+class Listener
+{
+public:
+    virtual ~Listener() {}
+    virtual void begin() = 0;                 // listen shuru (interface ka IP aane ke baad)
+    virtual void stop() = 0;
+    virtual bool accept(Conn &out) = 0;       // naya (untracked) connection de do
+    virtual void release(Conn &c) = 0;        // close + free + untrack
+};
+
+Listener *makeWifiListener(uint16_t port);
+Listener *makeEthListener(uint16_t port);
