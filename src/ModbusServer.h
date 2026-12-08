@@ -10,12 +10,14 @@ class ModbusServer
 public:
     void    attach(Listener *l);   // purane connections release karke naya listener
     void    detach();
+    void    setBindIp(const IPAddress &ip) { bind_ = ip; } // sirf is device-IP par aaye connections accept
     void    service(const Settings &s, bool settingsChanged);
     uint8_t clients() const;
 
 private:
     void     drop(int i);
     Listener *lst_ = nullptr;
+    IPAddress bind_;
     Conn      c_[MB_MAX_CLIENTS];
     uint8_t   rx_[MB_MAX_CLIENTS][MB_RX_BUF];
     uint16_t  rxLen_[MB_MAX_CLIENTS] = {0};

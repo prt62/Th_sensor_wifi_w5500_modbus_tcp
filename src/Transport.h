@@ -10,6 +10,7 @@ struct Conn
 {
     Client   *c = nullptr;
     IPAddress remote;
+    IPAddress local;     // connection kis local IP par aaya (Wi-Fi me pata hota hai; W5500 me 0 = unknown)
     int       sock = -1; // W5500 socket id, lwIP ke liye -1
 };
 

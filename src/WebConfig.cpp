@@ -527,6 +527,9 @@ void WebConfig::sendPage(const Settings &s)
 
     // ---- Modbus ----
     o.str("<div class='sec'>Modbus TCP</div>");
+    if (ns.ipUp)
+        o.f("<small>Clients connect to <b>%u.%u.%u.%u:%u</b> (the device IP)</small>",
+            (unsigned)ia[0], (unsigned)ia[1], (unsigned)ia[2], (unsigned)ia[3], (unsigned)s.mbPort);
     o.f("<label>Slave ID (1-247)</label><input type='number' name='unit' min='1' max='247' value='%u'>", (unsigned)s.unitId);
     o.f("<label>Modbus Port</label><input type='number' name='mbport' min='1' max='65535' value='%u'>", (unsigned)s.mbPort);
     o.str("<label>Allowed Client IP <small>(empty = any client)</small></label><input type='text' name='allow' maxlength='15' value='");
@@ -552,6 +555,10 @@ void WebConfig::sendPage(const Settings &s)
     o.str("<label>Preferred Interface</label><select name='mode'>");
     o.f("<option value='2'%s>Wi-Fi</option><option value='1'%s>LAN (Ethernet)</option></select>",
         selAttr(s.commMode == 2), selAttr(s.commMode == 1));
+    o.str("<label>Automatic Failover</label><select name='fo'>");
+    o.f("<option value='1'%s>Enabled (switch to the other interface when preferred one fails, switch back when it returns)</option>"
+        "<option value='0'%s>Disabled (always stay on preferred interface)</option></select>",
+        selAttr(s.failover), selAttr(!s.failover));
     o.str("<label>Wi-Fi SSID</label><input type='text' name='ssid' maxlength='32' value='"); o.esc(s.wifiSsid);
     o.str("'><label>Wi-Fi Password <small>(blank = keep current)</small></label>"
           "<input type='password' name='wpass' maxlength='63' autocomplete='new-password'>"
@@ -589,7 +596,7 @@ void WebConfig::handleSave(const char *body, size_t n)
     csrf_[0] = '\0'; // ek token ek hi baar
 
     char unit[8], port[8], allow[24], mode[4], dhcp[4], ip[24], sn[24], gw[24], dns[24];
-    char ssid[40], wpass[72], wclear[4], npass[40], npass2[40], web[4];
+    char ssid[40], wpass[72], wclear[4], npass[40], npass2[40], web[4], fo[4];
     formGet(body, n, "unit", unit, sizeof(unit));
     formGet(body, n, "mbport", port, sizeof(port));
     formGet(body, n, "allow", allow, sizeof(allow));
@@ -605,6 +612,7 @@ void WebConfig::handleSave(const char *body, size_t n)
     formGet(body, n, "npass", npass, sizeof(npass));
     formGet(body, n, "npass2", npass2, sizeof(npass2));
     formGet(body, n, "web", web, sizeof(web));
+    formGet(body, n, "fo", fo, sizeof(fo));
 
     char localErr[160];
     localErr[0] = '\0';
@@ -649,6 +657,7 @@ void WebConfig::handleSave(const char *body, size_t n)
             copyStr(s.adminPass, sizeof(s.adminPass), npass);
         }
         s.webEnabled = (strcmp(web, "0") != 0);
+        s.failover = (strcmp(fo, "0") != 0);
         return true;
     }, err, sizeof(err));
 

@@ -11,6 +11,7 @@
 struct Settings
 {
     uint8_t  commMode;     // 1 = LAN preferred, 2 = Wi-Fi preferred
+    bool     failover;     // true = preferred interface girne par doosre par switch + wapas aane par revert
     char     wifiSsid[33];
     char     wifiPass[64];
     bool     useDhcp;      // active interface (LAN ya Wi-Fi) ke liye

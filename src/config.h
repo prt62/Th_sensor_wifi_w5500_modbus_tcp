@@ -62,7 +62,10 @@
 #define BT_RX_MAX           128
 
 // ---- Network --------------------------------------------------------------
-#define WIFI_FAILOVER_MS      60000UL
+#define WIFI_FAILOVER_MS      10000UL       // Wi-Fi primary: itni der Wi-Fi down ho + LAN up ho to LAN par
+#define WIFI_FORCE_RECONNECT_MS 60000UL     // Wi-Fi itni der down ho to dobara connect try
+#define LAN_STABLE_MS         3000UL        // LAN wapas tabhi jab link itni der stable ho (cable flap se bachne ke liye)
+#define NET_CHECK_MS          500UL         // link/failover check interval
 #define RESCUE_AP_TIMEOUT_MS  600000UL      // CONFIG# ke baad AP itni der chalega
 #define RESCUE_AP_CHANNEL     1
 

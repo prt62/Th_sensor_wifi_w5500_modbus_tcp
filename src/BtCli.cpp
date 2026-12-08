@@ -48,10 +48,10 @@ void doGet()
         lastAuthMs = millis();
         snprintf(msg, sizeof(msg),
                  "=== System Status ===\r\nFW: %s\r\nMAC: %s\r\nACTIVE: %s (Pref: %s)\r\nIP: %u.%u.%u.%u (%s)\r\n"
-                 "LAN MODE: %s\r\nSSID: %s\r\nPASS: %s\r\nMODBUS: port %u, slave ID %u, allow %s\r\nWEB: %s\r\nSENSOR: %s (T:%.2f H:%.1f)\r\n",
+                 "FAILOVER: %s\r\nLAN MODE: %s\r\nSSID: %s\r\nPASS: %s\r\nMODBUS: port %u, slave ID %u, allow %s\r\nWEB: %s\r\nSENSOR: %s (T:%.2f H:%.1f)\r\n",
                  FW_VERSION, g_macStr, ns.activeIface == 2 ? "Wi-Fi" : "LAN", s.commMode == 2 ? "Wi-Fi" : "LAN",
                  (unsigned)ia[0], (unsigned)ia[1], (unsigned)ia[2], (unsigned)ia[3], ns.ipUp ? "up" : "no IP",
-                 s.useDhcp ? "DHCP" : "STATIC", s.wifiSsid, s.wifiPass[0] ? "****" : "(open)",
+                 s.failover ? "on" : "off", s.useDhcp ? "DHCP" : "STATIC", s.wifiSsid, s.wifiPass[0] ? "****" : "(open)",
                  (unsigned)s.mbPort, (unsigned)s.unitId, s.allowIp[0] ? s.allowIp : "any",
                  s.webEnabled ? "enabled" : "disabled",
                  r.valid ? "OK" : "FAULT", r.temp / 100.0, r.hum / 10.0);
@@ -68,7 +68,7 @@ void doGet()
 void doHelp()
 {
     logLine("AUTH,pass# GET# WIFI# LAN# DHCP# STATIC# IP,ip# NET,ip,sn,gw,dns# WIFI,ssid,pass# "
-            "ID,1-247# MBPORT,n# ALLOW,ip|ANY# WEB,0|1# PASS,new# CONFIG# LOG# REST# FACTORY#");
+            "FAILOVER,0|1# ID,1-247# MBPORT,n# ALLOW,ip|ANY# WEB,0|1# PASS,new# CONFIG# LOG# REST# FACTORY#");
 }
 
 void doRescue()
@@ -270,6 +270,17 @@ void processCommand(char *cmd)
         }
         else
             logLine("[ERR] Usage: WIFI,ssid,password#");
+    }
+    else if (strncmp(cmd, "FAILOVER,", 9) == 0)
+    {
+        if (strcmp(cmd + 9, "0") != 0 && strcmp(cmd + 9, "1") != 0)
+            logLine("[ERR] Usage: FAILOVER,0# or FAILOVER,1#");
+        else
+        {
+            bool en = (cmd[9] == '1');
+            bool ok = settingsUpdate([en](Settings &s) { s.failover = en; return true; }, err, sizeof(err));
+            reportUpdate(ok, en ? "[CMD] FAILOVER ENABLED" : "[CMD] FAILOVER DISABLED (stays on preferred interface)", err);
+        }
     }
     else if (strncmp(cmd, "ID,", 3) == 0)
     {

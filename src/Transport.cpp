@@ -33,6 +33,7 @@ public:
         cl.setNoDelay(true);
         out.c = new WiFiClient(cl);
         out.remote = cl.remoteIP();
+        out.local = cl.localIP();
         out.sock = -1;
         return true;
     }

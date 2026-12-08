@@ -111,6 +111,12 @@ void ModbusServer::service(const Settings &s, bool settingsChanged)
             lst_->release(n);
             continue;
         }
+        // listener device ke apne IP par hi: rescue-AP (192.168.4.1) ya kisi aur local IP par aaya connection reject
+        if (bind_ != IPAddress(0, 0, 0, 0) && n.local != IPAddress(0, 0, 0, 0) && n.local != bind_)
+        {
+            lst_->release(n);
+            continue;
+        }
         int slot = -1;
         for (int i = 0; i < MB_MAX_CLIENTS; i++)
             if (!c_[i].c)

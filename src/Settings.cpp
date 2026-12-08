@@ -32,6 +32,7 @@ void settingsDefaults(Settings &s)
 {
     memset(&s, 0, sizeof(s));
     s.commMode = 2;
+    s.failover = true;
     s.useDhcp = true;
     copyStr(s.ip, sizeof(s.ip), "192.168.1.100");
     copyStr(s.sn, sizeof(s.sn), "255.255.255.0");
@@ -149,6 +150,7 @@ static void persist(const Settings &n)
     if (!s_nvsReady)
         return;
     // Key names purane firmware jaise rakhe hain -> field devices ki settings compatible rehti hain.
+    nvsPutU8("failover", n.failover ? 1 : 0);
     nvsPutInt("c_mode", n.commMode);        // purane firmware ne Int type me save kiya tha
     nvsPutStr("w_ssid", n.wifiSsid);
     nvsPutStr("w_pass", n.wifiPass);
@@ -198,6 +200,7 @@ static void loadAndSanitize(Settings &s)
     buf[0] = 0; s_prefs.getString("mb_allow", buf, sizeof(buf));
     if (buf[0] == '\0' || isUsableHostIP(buf)) copyStr(s.allowIp, sizeof(s.allowIp), buf);
     s.webEnabled = (s_prefs.getUChar("web_en", 1) != 0);
+    s.failover = (s_prefs.getUChar("failover", 1) != 0);
 
     // cross-field: static config bigada hua ho to DHCP par girao (device unreachable na ho)
     if (!s.useDhcp && !validateStaticSet(s.ip, s.sn, s.gw, s.dns, NULL, 0))

@@ -27,6 +27,8 @@ char         rescuePass[16] = "";
 bool         ethHwOk = false;
 uint32_t     lastWifiOkMs = 0;
 uint32_t     lastFailoverChk = 0;
+bool         lanWasUp = false;
+uint32_t     lanUpSince = 0;
 uint32_t     lastWifiForce = 0;
 uint32_t     lastEthMaint = 0;
 uint32_t     lastLanRetry = 0;
@@ -186,11 +188,13 @@ void applyWeb()
 void startServers()
 {
     Listener *mbL = (active == 2) ? lstWifiMb : lstEthMb;
+    IPAddress me = (active == 2) ? WiFi.localIP() : Ethernet.localIP();
+    mb.setBindIp(me);          // Modbus listener device ke apne IP par
     mbL->begin();
     mb.attach(mbL);
     serversRunning = true;
-    IPAddress me = (active == 2) ? WiFi.localIP() : Ethernet.localIP();
-    logf("[SYS] Modbus TCP listening on port %u (Slave ID %u)", (unsigned)S.mbPort, (unsigned)S.unitId);
+    logf("[SYS] Modbus TCP listening on %u.%u.%u.%u:%u (Slave ID %u)",
+         (unsigned)me[0], (unsigned)me[1], (unsigned)me[2], (unsigned)me[3], (unsigned)S.mbPort, (unsigned)S.unitId);
     if (S.webEnabled)
         logf("[SYS] Config page: http://%u.%u.%u.%u", (unsigned)me[0], (unsigned)me[1], (unsigned)me[2], (unsigned)me[3]);
 }
@@ -261,7 +265,28 @@ void publishStatus()
 
 bool ifaceIpReady()
 {
-    return (active == 2) ? (WiFi.status() == WL_CONNECTED) : lanHasIp();
+    IPAddress cur;
+    if (active == 2)
+    {
+        if (WiFi.status() != WL_CONNECTED)
+            return false;
+        cur = WiFi.localIP();
+    }
+    else
+    {
+        if (!lanHasIp())
+            return false;
+        cur = Ethernet.localIP();
+    }
+    // Static ho (ya LAN par DHCP-fallback static) to listener tabhi chalu jab interface ke paas wahi configured IP ho
+    bool mustMatch = !S.useDhcp || (active == 1 && !ethDhcpActive);
+    if (mustMatch)
+    {
+        IPAddress want;
+        want.fromString(S.ip);
+        return cur == want;
+    }
+    return true;
 }
 } // namespace
 
@@ -275,6 +300,8 @@ void netInit()
     delay(200);
     SPI.begin(W5500_SCLK, W5500_MISO, W5500_MOSI, W5500_CS);
     Ethernet.init(W5500_CS);
+    ethHwOk = (Ethernet.hardwareStatus() != EthernetNoHardware); // LAN hardware boot par hi detect (Wi-Fi primary me bhi)
+    logLine(ethHwOk ? "[ETH] W5500 detected." : "[ETH_ERR] W5500 not detected.");
 
     settingsGet(S);
     sVer = settingsVersion();
@@ -332,27 +359,31 @@ void netTask(void *pv)
         if (rescue && (uint32_t)(now - rescueStartMs) > RESCUE_AP_TIMEOUT_MS)
             stopRescue();
 
-        // ---- failover / keepalive (har 2 sec) ----
-        if (now - lastFailoverChk >= 2000)
+        // ---- failover / keepalive (har NET_CHECK_MS) ----
+        if (now - lastFailoverChk >= NET_CHECK_MS)
         {
             lastFailoverChk = now;
             bool lanLink = lanLinkUp();
+            if (lanLink && !lanWasUp)
+                lanUpSince = now;
+            lanWasUp = lanLink;
+            bool lanStable = lanLink && (uint32_t)(now - lanUpSince) >= LAN_STABLE_MS;
             bool wifiCfg = (S.wifiSsid[0] != '\0');
             bool wifiConn = (WiFi.status() == WL_CONNECTED);
             if (wifiConn)
                 lastWifiOkMs = now;
 
-            uint8_t want = netSelectInterface(S.commMode, active, lanLink, wifiCfg, wifiConn,
-                                              (uint32_t)(now - lastWifiOkMs), WIFI_FAILOVER_MS);
+            uint8_t want = netSelectInterface(S.commMode, active, lanLink, lanStable, wifiCfg, wifiConn,
+                                              (uint32_t)(now - lastWifiOkMs), WIFI_FAILOVER_MS, S.failover);
             if (want != active)
             {
-                logLine(want == 2 ? "[FAILOVER] Switching to Wi-Fi..." : "[FAILOVER] Switching to LAN...");
+                logLine(want == 2 ? "[FAILOVER] LAN down. Switching to Wi-Fi..." : "[FAILOVER] Switching to LAN...");
                 activateInterface(want);
                 if (want == 2)
                     lastWifiOkMs = now;
             }
             else if (active == 2 && wifiCfg && !wifiConn &&
-                     (uint32_t)(now - lastWifiOkMs) > WIFI_FAILOVER_MS && (uint32_t)(now - lastWifiForce) > WIFI_FAILOVER_MS)
+                     (uint32_t)(now - lastWifiOkMs) > WIFI_FORCE_RECONNECT_MS && (uint32_t)(now - lastWifiForce) > WIFI_FORCE_RECONNECT_MS)
             {
                 lastWifiForce = now;
                 logLine("[WIFI_WARN] Disconnected for 60s. Forcing reconnect...");
