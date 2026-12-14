@@ -44,7 +44,8 @@ MbFrameResult mbProcessFrame(const uint8_t *rx, size_t rxLen,
         return MB_NEED_MORE;
     *consumed = total;
 
-    if (rx[6] != unitId)
+    // Modbus-TCP implementation guide: directly-addressed server should answer unit 0xFF too.
+    if (rx[6] != unitId && rx[6] != 0xFF)
         return MB_FRAME_OK; // doosre slave ke liye: chup raho
 
     uint8_t fc = rx[7];

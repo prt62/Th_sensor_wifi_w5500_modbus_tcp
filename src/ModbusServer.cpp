@@ -66,6 +66,8 @@ void ModbusServer::service(const Settings &s, bool settingsChanged)
             int r = cl.read(rx_[i] + rxLen_[i], n);
             if (r > 0)
             {
+                if (rxLen_[i] == 0)
+                    frameStart_[i] = millis();
                 rxLen_[i] += (uint16_t)r;
                 last_[i] = millis();
             }
@@ -86,6 +88,13 @@ void ModbusServer::service(const Settings &s, bool settingsChanged)
             }
             memmove(rx_[i], rx_[i] + used, rxLen_[i] - used);
             rxLen_[i] -= (uint16_t)used;
+            frameStart_[i] = millis();
+            if (resp > 0 && !lst_->writable(c_[i], resp))
+            {
+                logLine("[MB_WARN] Client not reading responses (TX buffer full). Dropping.");
+                drop(i);
+                break;
+            }
             if (resp > 0 && cl.write(tx, resp) != resp)
             {
                 drop(i);
@@ -98,6 +107,11 @@ void ModbusServer::service(const Settings &s, bool settingsChanged)
             drop(i);
         else if ((uint32_t)(millis() - last_[i]) > MB_IDLE_TIMEOUT_MS)
             drop(i);
+        else if (rxLen_[i] > 0 && (uint32_t)(millis() - frameStart_[i]) > MB_FRAME_TIMEOUT_MS)
+        {
+            logf("[MB_WARN] Incomplete frame for %lus. Dropping client.", (unsigned long)(MB_FRAME_TIMEOUT_MS / 1000UL));
+            drop(i);
+        }
     }
 
     // 2) naye clients
@@ -126,8 +140,25 @@ void ModbusServer::service(const Settings &s, bool settingsChanged)
             }
         if (slot < 0)
         {
-            lst_->release(n); // sab slots bhare -> naya reject
-            continue;
+            // sab slots bhare: sabse der se chup client (half-open / crashed master) ko evict karo
+            int victim = -1;
+            uint32_t worst = 0;
+            for (int i = 0; i < MB_MAX_CLIENTS; i++)
+            {
+                uint32_t idle = (uint32_t)(millis() - last_[i]);
+                if (idle > worst) { worst = idle; victim = i; }
+            }
+            if (victim >= 0 && worst > MB_EVICT_IDLE_MS)
+            {
+                logf("[MB_WARN] Slots full. Evicting client idle for %lus.", (unsigned long)(worst / 1000UL));
+                drop(victim);
+                slot = victim;
+            }
+            else
+            {
+                lst_->release(n);
+                continue;
+            }
         }
         c_[slot] = n;
         rxLen_[slot] = 0;

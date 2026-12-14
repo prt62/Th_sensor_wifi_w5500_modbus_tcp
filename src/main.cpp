@@ -45,6 +45,8 @@ static void printResetReason()
     logf("*** RESET REASON: %d - %s ***", (int)rr, r);
 }
 
+static TaskHandle_t g_hNet = NULL, g_hBt = NULL;
+
 void setup()
 {
     logInit();
@@ -56,7 +58,9 @@ void setup()
 
     ledInit();
     wdtInit();
+    wdtFeedNow();
     settingsInit();
+    wdtFeedNow();
 
     uint64_t chipid = ESP.getEfuseMac();
     uint8_t *mac = (uint8_t *)&chipid;
@@ -65,16 +69,41 @@ void setup()
     esp_read_mac(g_ethMac, ESP_MAC_ETH);
 
     sensorInit();
+    wdtFeedNow();
 
     char btName[40];
     snprintf(btName, sizeof(btName), "%s_TH_%s", DEVICE_BRAND, g_macTail);
     btBegin(btName);
+    wdtFeedNow();
 
     netInit(); // W5500 + interface bring-up (g_macTail/g_ethMac ke baad)
+    wdtFeedNow();
 
-    xTaskCreatePinnedToCore(netTask, "netTask", 10240, NULL, 1, NULL, 1);
-    xTaskCreatePinnedToCore(btTask, "btTask", 6144, NULL, 1, NULL, 0);
+    BaseType_t okNet = xTaskCreatePinnedToCore(netTask, "netTask", 10240, NULL, 1, &g_hNet, 1);
+    BaseType_t okBt = xTaskCreatePinnedToCore(btTask, "btTask", 6144, NULL, 1, &g_hBt, 0);
+    if (okNet != pdPASS || okBt != pdPASS)
+    {
+        // Bina network task ke device "zinda" dikhta par kaam ka nahi - saaf error de kar reboot.
+        logf("[SYS_ERR] Task creation failed (net=%d bt=%d, free heap=%u). Rebooting.",
+             (int)okNet, (int)okBt, (unsigned)ESP.getFreeHeap());
+        delay(1000);
+        esp_restart();
+    }
     logLine("[SYS] Boot complete.");
+}
+
+// Heap / stack diagnostics: har 10 min ek line (field me slow leak / stack kami dikhane ke liye)
+static void healthLogTick()
+{
+    static uint32_t last = 0;
+    if ((uint32_t)(millis() - last) < 600000UL)
+        return;
+    last = millis();
+    logf("[HEALTH] up=%lus heap free=%u min=%u maxblk=%u | stack hwm(words) net=%u bt=%u",
+         (unsigned long)(millis() / 1000UL), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),
+         (unsigned)ESP.getMaxAllocHeap(),
+         g_hNet ? (unsigned)uxTaskGetStackHighWaterMark(g_hNet) : 0u,
+         g_hBt ? (unsigned)uxTaskGetStackHighWaterMark(g_hBt) : 0u);
 }
 
 static void liveLogTick()
@@ -121,6 +150,7 @@ void loop()
     ledService();
     wdtService();
     liveLogTick();
+    healthLogTick();
 
     if (restartDue())
     {

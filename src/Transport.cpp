@@ -61,33 +61,65 @@ public:
     void begin(uint16_t = 0) override { EthernetServer::begin(); }
 };
 
+// W5500 notes (Ethernet 2.0.2 source se verify kiya):
+//  * EthernetServer::begin() HAR BAAR ek naya hardware socket LISTEN me kholta hai (port ka dedupe nahi) ->
+//    begin() ko operator bool() se guard karte hain, warna har failover/link-flap par 1 socket leak hota hai (total 8).
+//  * EthernetServer::available() sirf wahi client deta hai jisne DATA bheja ho -> chup-chaap connect karke baithe
+//    clients kabhi dikhte hi nahi (na timeout, na release) aur 8 sockets bhar sakte hain. accept() data ke bina bhi
+//    connected client (ek baar) deta hai - isliye accept() use karte hain.
+//  * Library me listening socket band karne ki API nahi: stop() me LISTEN socket rakhte hain (port par max 1) aur
+//    stopped state me aaye connections idle() se turant band karte hain.
 class EthListener : public Listener
 {
 public:
-    explicit EthListener(uint16_t port) : srv_(port), running_(false)
+    explicit EthListener(uint16_t port) : srv_(port), running_(false), begun_(false)
     {
         for (int i = 0; i < 8; i++)
             tracked_[i] = false;
     }
     void begin() override
     {
-        srv_.begin(); // Ethernet.begin() ke baad dobara bulana safe hai
+        if (!srv_)         // operator bool(): is port ka LISTEN socket pehle se hai to dobara allocate nahi
+            srv_.begin();
+        begun_ = true;
         running_ = true;
     }
     void stop() override
     {
-        running_ = false; // Ethernet lib me server close API nahi; accept() band kar dete hain
+        running_ = false;  // LISTEN socket bounded (1/port) rehta hai; idle() naye connections reject karta hai
+    }
+    bool writable(Conn &c, size_t n) override
+    {
+        // Ethernet 2.0.2 socketSend() jagah milne tak yield() loop me ghoomta hai (timeout nahi) -> pehle space dekho
+        EthernetClient *ec = static_cast<EthernetClient *>(c.c);
+        return ec != nullptr && ec->availableForWrite() >= (int)n;
+    }
+    void idle() override
+    {
+        if (!begun_ || running_)
+            return;
+        EthernetClient cl = srv_.accept();   // (accept() khud LISTEN socket dobara banata hai agar zaroorat ho)
+        if (cl)
+        {
+            cl.setConnectionTimeout(100);
+            cl.stop();
+        }
     }
     bool accept(Conn &out) override
     {
         if (!running_)
             return false;
-        EthernetClient cl = srv_.available();
+        EthernetClient cl = srv_.accept();
         if (!cl)
             return false;
         int s = (int)cl.getSocketNumber();
         if (s < 0 || s >= 8 || tracked_[s])
-            return false; // ye socket hum pehle se sambhal rahe hain
+        {
+            cl.setConnectionTimeout(100);
+            cl.stop();       // sanity: kabhi dikhna nahi chahiye, par socket leak bhi nahi hona chahiye
+            return false;
+        }
+        cl.setConnectionTimeout(200); // stop() me graceful-close wait 1000 ms se 200 ms (net task block kam)
         tracked_[s] = true;
         out.c = new EthernetClient(cl);
         out.remote = cl.remoteIP();
@@ -110,6 +142,7 @@ public:
 private:
     EthServerShim srv_;
     bool          running_;
+    bool          begun_;
     bool          tracked_[8];
 };
 } // namespace

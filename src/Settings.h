@@ -42,6 +42,8 @@ bool     settingsTxnCommit(const Settings &work, char *err, size_t errLen);
 void     settingsTxnAbort();
 
 bool     settingsFactoryReset();
+bool     settingsLastWritePersisted();               // true = pichla commit flash (NVS) me verify ho gaya
+bool     settingsNvsReady();
 
 template <typename F>
 bool settingsUpdate(F mutate, char *err, size_t errLen)

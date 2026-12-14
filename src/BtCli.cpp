@@ -28,11 +28,11 @@ void reportUpdate(bool ok, const char *okMsg, const char *err)
 {
     if (ok)
     {
-        logLine(okMsg);
+        btReply(okMsg);
         reqPost(REQ_NET_APPLY);
     }
     else
-        logf("[ERR] %s", (err && err[0]) ? err : "Rejected.");
+        btReplyf("[ERR] %s", (err && err[0]) ? err : "Rejected.");
 }
 
 void doGet()
@@ -48,13 +48,18 @@ void doGet()
         lastAuthMs = millis();
         snprintf(msg, sizeof(msg),
                  "=== System Status ===\r\nFW: %s\r\nMAC: %s\r\nACTIVE: %s (Pref: %s)\r\nIP: %u.%u.%u.%u (%s)\r\n"
-                 "FAILOVER: %s\r\nLAN MODE: %s\r\nSSID: %s\r\nPASS: %s\r\nMODBUS: port %u, slave ID %u, allow %s\r\nWEB: %s\r\nSENSOR: %s (T:%.2f H:%.1f)\r\n",
+                 "FAILOVER: %s\r\nLAN MODE: %s\r\nSSID: %s\r\nPASS: %s\r\nMODBUS: port %u, slave ID %u, allow %s\r\nWEB: %s\r\nSENSOR: %s\r\n",
                  FW_VERSION, g_macStr, ns.activeIface == 2 ? "Wi-Fi" : "LAN", s.commMode == 2 ? "Wi-Fi" : "LAN",
                  (unsigned)ia[0], (unsigned)ia[1], (unsigned)ia[2], (unsigned)ia[3], ns.ipUp ? "up" : "no IP",
                  s.failover ? "on" : "off", s.useDhcp ? "DHCP" : "STATIC", s.wifiSsid, s.wifiPass[0] ? "****" : "(open)",
                  (unsigned)s.mbPort, (unsigned)s.unitId, s.allowIp[0] ? s.allowIp : "any",
                  s.webEnabled ? "enabled" : "disabled",
-                 r.valid ? "OK" : "FAULT", r.temp / 100.0, r.hum / 10.0);
+                 r.valid ? "OK" : "FAULT (registers report invalid markers)");
+        if (r.valid)
+        {
+            size_t l = strlen(msg);
+            snprintf(msg + l, sizeof(msg) - l, "TEMP: %.2f C  HUM: %.1f %%\r\n", r.temp / 100.0, r.hum / 10.0);
+        }
     }
     else
     {
@@ -62,12 +67,12 @@ void doGet()
                  "=== System Status (Public) ===\r\nAUTH: LOCKED\r\nMAC: %s\r\nACTIVE: %s\r\nSENSOR: %s\r\n",
                  g_macStr, ns.activeIface == 2 ? "Wi-Fi" : "LAN", r.valid ? "OK" : "FAULT");
     }
-    logLine(msg);
+    btReply(msg);
 }
 
 void doHelp()
 {
-    logLine("AUTH,pass# GET# WIFI# LAN# DHCP# STATIC# IP,ip# NET,ip,sn,gw,dns# WIFI,ssid,pass# "
+    btReply("AUTH,pass# GET# WIFI# LAN# DHCP# STATIC# IP,ip# NET,ip,sn,gw,dns# WIFI,ssid,pass# "
             "FAILOVER,0|1# ID,1-247# MBPORT,n# ALLOW,ip|ANY# WEB,0|1# PASS,new# CONFIG# LOG# REST# FACTORY#");
 }
 
@@ -76,14 +81,17 @@ void doRescue()
     NetStatus ns = sharedGetNetStatus();
     IPAddress ia(ns.ip);
     if (ns.ipUp)
-        logf("[CONFIG] Config page: http://%u.%u.%u.%u", (unsigned)ia[0], (unsigned)ia[1], (unsigned)ia[2], (unsigned)ia[3]);
+        btReplyf("[CONFIG] Config page: http://%u.%u.%u.%u", (unsigned)ia[0], (unsigned)ia[1], (unsigned)ia[2], (unsigned)ia[3]);
+    static const char ALPHA[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 32 symbols: koi modulo bias nahi, confusing chars (0/O/1/I) nahi
     char pass[16];
-    snprintf(pass, sizeof(pass), "%08lu", (unsigned long)(esp_random() % 100000000UL));
+    for (int i = 0; i < 12; i++)
+        pass[i] = ALPHA[esp_random() & 31u];
+    pass[12] = '\0';
     rescueSetPass(pass);
     reqPost(REQ_RESCUE_START);
-    logf("[CONFIG] Rescue Wi-Fi AP: %s_Setup_%s", DEVICE_BRAND, g_macTail);
-    logf("[CONFIG] AP password: %s  (valid 10 min)", pass);
-    logLine("[CONFIG] Connect, then open http://192.168.4.1  (login: admin / device password)");
+    btReplyf("[CONFIG] Rescue Wi-Fi AP: %s_Setup_%s", DEVICE_BRAND, g_macTail);
+    btReplyf("[CONFIG] AP password: %s  (valid 10 min)", pass);
+    btReply("[CONFIG] Connect, then open http://192.168.4.1  (login: admin / device password)");
 }
 
 void processCommand(char *cmd)
@@ -101,7 +109,7 @@ void processCommand(char *cmd)
                 failCount = 0;
             else
             {
-                logLine("[AUTH_ERR] Locked out. Please wait.");
+                btReply("[AUTH_ERR] Locked out. Please wait.");
                 return;
             }
         }
@@ -113,19 +121,19 @@ void processCommand(char *cmd)
             failCount = 0;
             lockRounds = 0;
             lastAuthMs = millis();
-            logLine("[AUTH] SUCCESS. Device Unlocked for 5 mins.");
+            btReply("[AUTH] SUCCESS. Device Unlocked for 5 mins.");
         }
         else
         {
             failCount++;
-            logLine("[AUTH] FAILED.");
+            btReply("[AUTH] FAILED.");
             if (failCount >= AUTH_MAX_FAILS)
             {
                 if (lockRounds < 4)
                     lockRounds++;
                 uint32_t lockMs = 60000UL << (lockRounds - 1); // 60s, 120s, 240s, 480s
                 lockUntil = millis() + lockMs;
-                logf("[AUTH_ERR] Too many failures. Locked for %lus.", (unsigned long)(lockMs / 1000UL));
+                btReplyf("[AUTH_ERR] Too many failures. Locked for %lus.", (unsigned long)(lockMs / 1000UL));
             }
         }
         memset(&s, 0, sizeof(s));
@@ -138,7 +146,7 @@ void processCommand(char *cmd)
     }
     if (!authed)
     {
-        logLine("[ERR] Send AUTH,password# first.");
+        btReply("[ERR] Send AUTH,password# first.");
         return;
     }
     lastAuthMs = millis();
@@ -171,24 +179,24 @@ void processCommand(char *cmd)
     {
         bool now = !g_logLive.load();
         g_logLive.store(now);
-        logLine(now ? "[CMD] Log STARTED" : "[CMD] Log STOPPED");
+        btReply(now ? "[CMD] Log STARTED" : "[CMD] Log STOPPED");
     }
     else if (strcmp(cmd, "FACTORY") == 0)
     {
-        logLine("[CMD] FACTORY RESET! Restarting...");
+        btReply("[CMD] FACTORY RESET! Restarting...");
         settingsFactoryReset();
         requestRestart(800);
     }
     else if (strcmp(cmd, "REST") == 0)
     {
-        logLine("[CMD] RESTARTING...");
+        btReply("[CMD] RESTARTING...");
         requestRestart(800);
     }
     else if (strncmp(cmd, "PASS,", 5) == 0)
     {
         const char *np = cmd + 5;
         if (!passwordAcceptable(np))
-            logLine("[ERR] Password must be 6-31 printable chars (no spaces, no '#').");
+            btReply("[ERR] Password must be 6-31 printable chars (no spaces, no '#').");
         else
         {
             bool ok = settingsUpdate([np](Settings &s) { copyStr(s.adminPass, sizeof(s.adminPass), np); return true; }, err, sizeof(err));
@@ -197,7 +205,7 @@ void processCommand(char *cmd)
                 authed = false; // session turant lock
                 failCount = 0;
                 lockRounds = 0;
-                logLine("[CMD] PASSWORD UPDATED (web + Bluetooth). Session locked.");
+                btReply("[CMD] PASSWORD UPDATED (web + Bluetooth). Session locked.");
             }
             else
                 reportUpdate(false, "", err);
@@ -207,7 +215,7 @@ void processCommand(char *cmd)
     {
         const char *ip = cmd + 3;
         if (strlen(ip) > 15 || !isUsableHostIP(ip))
-            logLine("[ERR] Usage: IP,192.168.1.50#");
+            btReply("[ERR] Usage: IP,192.168.1.50#");
         else
         {
             bool ok = settingsUpdate([ip](Settings &s) {
@@ -216,7 +224,7 @@ void processCommand(char *cmd)
                 return true; }, err, sizeof(err));
             reportUpdate(ok, "[CMD] STATIC IP SET (same IP for Wi-Fi and LAN)", err);
             if (!ok)
-                logLine("[HINT] Subnet/gateway different? Use NET,ip,subnet,gateway,dns# then STATIC#");
+                btReply("[HINT] Subnet/gateway different? Use NET,ip,subnet,gateway,dns# then STATIC#");
         }
     }
     else if (strncmp(cmd, "NET,", 4) == 0)
@@ -232,9 +240,9 @@ void processCommand(char *cmd)
             *c4 = '\0';
             const char *ip = c1 + 1, *sn = c2 + 1, *gw = c3 + 1, *dns = c4 + 1;
             if (strlen(ip) > 15 || strlen(sn) > 15 || strlen(gw) > 15 || strlen(dns) > 15)
-                logLine("[ERR] Invalid IP Configuration");
+                btReply("[ERR] Invalid IP Configuration");
             else if (!validateStaticSet(ip, sn, gw, dns, err, sizeof(err)))
-                logf("[ERR] %s", err);
+                btReplyf("[ERR] %s", err);
             else
             {
                 bool ok = settingsUpdate([&](Settings &s) {
@@ -247,7 +255,7 @@ void processCommand(char *cmd)
             }
         }
         else
-            logLine("[ERR] Usage: NET,ip,subnet,gateway,dns#");
+            btReply("[ERR] Usage: NET,ip,subnet,gateway,dns#");
     }
     else if (strncmp(cmd, "WIFI,", 5) == 0)
     {
@@ -258,7 +266,7 @@ void processCommand(char *cmd)
             *c2 = '\0';
             const char *ssid = c1 + 1, *pw = c2 + 1;
             if (strlen(ssid) < 1 || strlen(ssid) > 32 || strlen(pw) > 63)
-                logLine("[ERR] SSID 1-32 chars, PASS max 63 chars");
+                btReply("[ERR] SSID 1-32 chars, PASS max 63 chars");
             else
             {
                 bool ok = settingsUpdate([&](Settings &s) {
@@ -269,12 +277,12 @@ void processCommand(char *cmd)
             }
         }
         else
-            logLine("[ERR] Usage: WIFI,ssid,password#");
+            btReply("[ERR] Usage: WIFI,ssid,password#");
     }
     else if (strncmp(cmd, "FAILOVER,", 9) == 0)
     {
         if (strcmp(cmd + 9, "0") != 0 && strcmp(cmd + 9, "1") != 0)
-            logLine("[ERR] Usage: FAILOVER,0# or FAILOVER,1#");
+            btReply("[ERR] Usage: FAILOVER,0# or FAILOVER,1#");
         else
         {
             bool en = (cmd[9] == '1');
@@ -287,7 +295,7 @@ void processCommand(char *cmd)
         char *e;
         long v = strtol(cmd + 3, &e, 10);
         if (e == cmd + 3 || *e != '\0' || v < 1 || v > 247)
-            logLine("[ERR] Slave ID must be 1-247");
+            btReply("[ERR] Slave ID must be 1-247");
         else
         {
             bool ok = settingsUpdate([v](Settings &s) { s.unitId = (uint8_t)v; return true; }, err, sizeof(err));
@@ -299,13 +307,13 @@ void processCommand(char *cmd)
         char *e;
         long v = strtol(cmd + 7, &e, 10);
         if (e == cmd + 7 || *e != '\0' || v < 1 || v > 65535)
-            logLine("[ERR] Port must be 1-65535");
+            btReply("[ERR] Port must be 1-65535");
         else
         {
             bool ok = settingsUpdate([v](Settings &s) { s.mbPort = (uint16_t)v; return true; }, err, sizeof(err));
             if (ok)
             {
-                logLine("[CMD] MODBUS PORT UPDATED. Restarting to apply...");
+                btReply("[CMD] MODBUS PORT UPDATED. Restarting to apply...");
                 requestRestart(1200);
             }
             else
@@ -317,7 +325,7 @@ void processCommand(char *cmd)
         const char *v = cmd + 6;
         bool any = (strcmp(v, "ANY") == 0 || strcmp(v, "0") == 0 || strcmp(v, "0.0.0.0") == 0);
         if (!any && (strlen(v) > 15 || !isUsableHostIP(v)))
-            logLine("[ERR] Usage: ALLOW,ip# or ALLOW,ANY#");
+            btReply("[ERR] Usage: ALLOW,ip# or ALLOW,ANY#");
         else
         {
             bool ok = settingsUpdate([v, any](Settings &s) { copyStr(s.allowIp, sizeof(s.allowIp), any ? "" : v); return true; }, err, sizeof(err));
@@ -327,7 +335,7 @@ void processCommand(char *cmd)
     else if (strncmp(cmd, "WEB,", 4) == 0)
     {
         if (strcmp(cmd + 4, "0") != 0 && strcmp(cmd + 4, "1") != 0)
-            logLine("[ERR] Usage: WEB,0# or WEB,1#");
+            btReply("[ERR] Usage: WEB,0# or WEB,1#");
         else
         {
             bool en = (cmd[4] == '1');
@@ -337,9 +345,9 @@ void processCommand(char *cmd)
     }
     else if (strncmp(cmd, "SERVER,", 7) == 0 || strncmp(cmd, "DATA,", 5) == 0 ||
              strncmp(cmd, "TEMP,", 5) == 0 || strncmp(cmd, "HUM,", 4) == 0)
-        logLine("[INFO] Not used in Modbus TCP firmware (ignored).");
+        btReply("[INFO] Not used in Modbus TCP firmware (ignored).");
     else
-        logLine("[ERR] Unknown command. Send HELP#");
+        btReply("[ERR] Unknown command. Send HELP#");
 }
 
 void pollBluetooth()
@@ -349,7 +357,7 @@ void pollBluetooth()
     if (authed && (uint32_t)(millis() - lastAuthMs) > AUTH_SESSION_MS)
     {
         authed = false;
-        logLine("[SYS] Auth session timeout. Locked.");
+        btReply("[SYS] Auth session timeout. Locked.");
     }
     if (wasConn && !conn)
     {
@@ -370,35 +378,37 @@ void pollBluetooth()
         lastCharMs = millis();
         if (c == '\n' || c == '\r')
             continue;
+        if (c == '#') // '#' = command terminator: yahin execute (chunk/fragment/inter-char gap se koi farq nahi)
+        {
+            if (rxOverflow)
+                btReply("[BT_ERR] Cmd too long. Discarded.");
+            else if (rxIdx > 0)
+            {
+                rxBuf[rxIdx] = '\0';
+                processCommand(rxBuf);
+            }
+            rxIdx = 0;
+            rxOverflow = false;
+            memset(rxBuf, 0, sizeof(rxBuf)); // AUTH/PASS/WIFI secrets RAM me na rahein
+            continue;
+        }
         if (rxOverflow)
             continue;
         if (rxIdx < BT_RX_MAX)
             rxBuf[rxIdx++] = c;
         else
-        {
             rxOverflow = true;
-            logLine("[BT_ERR] Cmd too long.");
-        }
     }
 
-    if (rxIdx > 0 && (uint32_t)(millis() - lastCharMs) > 50) // 50 ms ka gap = command poora
+    // '#' kabhi na aaye to adhoora command safe timeout ke baad hi discard (purana 50 ms nahi)
+    if (rxIdx > 0 && (uint32_t)(millis() - lastCharMs) > BT_PARTIAL_TIMEOUT_MS)
     {
-        if (!rxOverflow)
-        {
-            rxBuf[rxIdx] = '\0';
-            char *lastHash = strrchr(rxBuf, '#');
-            if (lastHash != NULL)
-            {
-                *lastHash = '\0';
-                processCommand(rxBuf);
-            }
-            else
-                logLine("[BT_ERR] Command format invalid (Missing # at the end)");
-        }
+        btReply("[BT_ERR] Incomplete command discarded (no '#' received).");
         rxIdx = 0;
         rxOverflow = false;
-        memset(rxBuf, 0, sizeof(rxBuf)); // AUTH/PASS/WIFI secrets RAM me na rahein
+        memset(rxBuf, 0, sizeof(rxBuf));
     }
+    btSetAuthed(authed);
 }
 } // namespace
 

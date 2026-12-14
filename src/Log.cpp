@@ -4,7 +4,9 @@
 #include "freertos/semphr.h"
 #include <stdarg.h>
 
+#include <atomic>
 static BluetoothSerial  s_bt;
+static std::atomic<bool> s_btAuthed{false};
 static SemaphoreHandle_t s_mtx = NULL;
 
 // LOCK ORDER: logMutex ek "leaf" lock hai - iske andar koi aur lock kabhi nahi liya jaata.
@@ -34,11 +36,36 @@ void logLine(const char *msg)
         return;
     LogLock l;
     Serial.println(msg);
+    if (s_btAuthed.load() && s_bt.hasClient())
+    {
+        s_bt.print(msg);
+        s_bt.print("\r\n");
+    }
+}
+
+void btSetAuthed(bool authed) { s_btAuthed.store(authed); }
+
+void btReply(const char *msg)
+{
+    if (msg == NULL)
+        return;
+    LogLock l;
+    Serial.println(msg);
     if (s_bt.hasClient())
     {
         s_bt.print(msg);
         s_bt.print("\r\n");
     }
+}
+
+void btReplyf(const char *fmt, ...)
+{
+    char buf[640];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    btReply(buf);
 }
 
 void logf(const char *fmt, ...)

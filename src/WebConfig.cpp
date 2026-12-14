@@ -667,6 +667,15 @@ void WebConfig::handleSave(const char *body, size_t n)
         return;
     }
 
+    if (!settingsLastWritePersisted())
+    {
+        // RAM me lag gaya (net task live apply karega) par flash me NAHI gaya: restart karne se change gayab ho jaata
+        sendSimple(200, "Applied - NOT saved",
+                   "Settings are active now, but flash storage is unavailable, so they will be LOST at the next restart. "
+                   "Service the device (NVS/flash).");
+        logLine("[WEB] Settings applied but NOT persisted (NVS problem). No restart requested.");
+        return;
+    }
     Settings now;
     settingsGet(now);
     Out o(cur_.c);

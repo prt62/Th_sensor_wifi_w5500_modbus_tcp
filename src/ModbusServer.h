@@ -22,4 +22,5 @@ private:
     uint8_t   rx_[MB_MAX_CLIENTS][MB_RX_BUF];
     uint16_t  rxLen_[MB_MAX_CLIENTS] = {0};
     uint32_t  last_[MB_MAX_CLIENTS] = {0};
+    uint32_t  frameStart_[MB_MAX_CLIENTS] = {0}; // buffer me adhoore frame ka pehla byte kab aaya
 };

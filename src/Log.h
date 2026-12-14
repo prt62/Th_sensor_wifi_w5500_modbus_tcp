@@ -8,6 +8,12 @@ void logInit();
 void logLine(const char *msg);
 void logf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
+// BT par general logs (IP, SSID, events...) sirf authenticated session ko jaate hain.
+// Command ke jawab (AUTH FAILED, errors, GET public status) btReply* se hamesha jaate hain.
+void btSetAuthed(bool authed);
+void btReply(const char *msg);
+void btReplyf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
 void btBegin(const char *name);
 bool btHasClient();
 int  btAvailable();

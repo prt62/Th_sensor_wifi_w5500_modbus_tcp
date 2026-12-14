@@ -38,6 +38,9 @@ bool         webWifiOn = false, webEthOn = false;
 bool         netReady = false;
 bool         ethDhcpActive = false;   // DHCP se IP mila ho tabhi Ethernet.maintain() chalao
 uint32_t     lastReadyChk = 0;
+uint32_t     lastDhcpRetry = 0;
+uint32_t     lastEthProbe = 0;
+IPAddress    boundIp;                 // jis IP par servers start hue (IP badle to servers restart)
 
 Listener    *lstWifiMb = nullptr, *lstEthMb = nullptr;
 Listener    *lstWifiHttp = nullptr, *lstEthHttp = nullptr;
@@ -62,6 +65,20 @@ bool lanHasIp()
     return lanLinkUp() && Ethernet.localIP() != IPAddress(0, 0, 0, 0);
 }
 
+// Ethernet 2.0.2: hardwareStatus() tab tak EthernetNoHardware deta hai jab tak W5100.init() na chala ho, aur init()
+// sirf Ethernet.begin() ya Ethernet.linkStatus() se chalta hai. Isliye pehle linkStatus() se chip ko init karo.
+bool ethProbe()
+{
+    (void)Ethernet.linkStatus();
+    ethHwOk = (Ethernet.hardwareStatus() != EthernetNoHardware);
+    return ethHwOk;
+}
+
+IPAddress curIfaceIp()
+{
+    return (active == 2) ? WiFi.localIP() : Ethernet.localIP();
+}
+
 // Wi-Fi radio mode = (STA chahiye?) + (rescue AP chahiye?)
 void applyWifiMode()
 {
@@ -75,11 +92,17 @@ void applyWifiMode()
         WiFi.mode(m);
 }
 
-void startWifi()
+void startWifi(bool force)
 {
     if (S.wifiSsid[0] == '\0')
     {
         logLine("[WIFI_ERR] No SSID configured.");
+        applyWifiMode();
+        return;
+    }
+    if (!force && WiFi.status() == WL_CONNECTED)
+    {
+        // Wi-Fi pehle se jura hua hai (failback ke time) - tod kar dobara jodne se extra outage hota tha
         applyWifiMode();
         return;
     }
@@ -107,18 +130,17 @@ void startWifi()
 
 void startEthernet()
 {
-    if (Ethernet.hardwareStatus() == EthernetNoHardware)
+    if (!ethProbe())
     {
-        ethHwOk = false;
         logLine("[ETH_ERR] W5500 not detected.");
         return;
     }
-    ethHwOk = true;
     if (Ethernet.linkStatus() != LinkON)
     {
         logLine("[ETH_ERR] Cable not connected or link down.");
         return;
     }
+    lanWasUp = true; // link up dekh liya: netTask ise "naya link-up" samajh kar dobara init na kare
     ethDhcpActive = false;
     IPAddress sIp, sSn, sGw, sDns;
     sIp.fromString(S.ip);
@@ -188,7 +210,8 @@ void applyWeb()
 void startServers()
 {
     Listener *mbL = (active == 2) ? lstWifiMb : lstEthMb;
-    IPAddress me = (active == 2) ? WiFi.localIP() : Ethernet.localIP();
+    IPAddress me = curIfaceIp();
+    boundIp = me;
     mb.setBindIp(me);          // Modbus listener device ke apne IP par
     mbL->begin();
     mb.attach(mbL);
@@ -199,7 +222,7 @@ void startServers()
         logf("[SYS] Config page: http://%u.%u.%u.%u", (unsigned)me[0], (unsigned)me[1], (unsigned)me[2], (unsigned)me[3]);
 }
 
-void activateInterface(uint8_t iface)
+void activateInterface(uint8_t iface, bool force)
 {
     stopServers();
     webOff();
@@ -208,7 +231,7 @@ void activateInterface(uint8_t iface)
     if (active == 2)
     {
         logLine("[SYS] Interface Active: Wi-Fi");
-        startWifi();
+        startWifi(force);
     }
     else
     {
@@ -300,7 +323,7 @@ void netInit()
     delay(200);
     SPI.begin(W5500_SCLK, W5500_MISO, W5500_MOSI, W5500_CS);
     Ethernet.init(W5500_CS);
-    ethHwOk = (Ethernet.hardwareStatus() != EthernetNoHardware); // LAN hardware boot par hi detect (Wi-Fi primary me bhi)
+    ethProbe(); // LAN hardware boot par hi detect (Wi-Fi primary me bhi)
     logLine(ethHwOk ? "[ETH] W5500 detected." : "[ETH_ERR] W5500 not detected.");
 
     settingsGet(S);
@@ -315,7 +338,7 @@ void netInit()
 
     lastWifiOkMs = millis();
     active = S.commMode;
-    activateInterface(S.commMode);
+    activateInterface(S.commMode, true);
 }
 
 void netTask(void *pv)
@@ -346,9 +369,9 @@ void netTask(void *pv)
             bool webChanged = (n.webEnabled != S.webEnabled);
             S = n;
             if (commChanged)
-                activateInterface(S.commMode);
+                activateInterface(S.commMode, true);
             else if (netChanged)
-                activateInterface(active); // sirf current interface ko naye config ke saath re-apply
+                activateInterface(active, true); // sirf current interface ko naye config ke saath re-apply
             else if (webChanged)
                 webOff(); // applyWeb() neeche naye setting ke hisaab se dobara chalu karega
         }
@@ -363,10 +386,22 @@ void netTask(void *pv)
         if (now - lastFailoverChk >= NET_CHECK_MS)
         {
             lastFailoverChk = now;
+            if (!ethHwOk && (uint32_t)(now - lastEthProbe) >= ETH_PROBE_MS)
+            {
+                lastEthProbe = now;
+                ethProbe(); // W5500 boot par na mila ho to bhi dobara try (pehle kabhi recover nahi hota tha)
+            }
             bool lanLink = lanLinkUp();
-            if (lanLink && !lanWasUp)
+            bool lanJustUp = lanLink && !lanWasUp;
+            if (lanJustUp)
                 lanUpSince = now;
             lanWasUp = lanLink;
+            if (lanJustUp && active == 1)
+            {
+                // Cable wapas / switch-router restart: purani DHCP lease ya IP bharose nahi - fresh bring-up
+                logLine("[ETH] Link restored. Re-initialising LAN...");
+                startEthernet();
+            }
             bool lanStable = lanLink && (uint32_t)(now - lanUpSince) >= LAN_STABLE_MS;
             bool wifiCfg = (S.wifiSsid[0] != '\0');
             bool wifiConn = (WiFi.status() == WL_CONNECTED);
@@ -378,7 +413,7 @@ void netTask(void *pv)
             if (want != active)
             {
                 logLine(want == 2 ? "[FAILOVER] LAN down. Switching to Wi-Fi..." : "[FAILOVER] Switching to LAN...");
-                activateInterface(want);
+                activateInterface(want, false);
                 if (want == 2)
                     lastWifiOkMs = now;
             }
@@ -397,6 +432,14 @@ void netTask(void *pv)
                 lastLanRetry = now;
                 startEthernet();
             }
+            // DHCP fail hokar fallback static IP par baithe hain (boot par router/DHCP late) -> periodically DHCP dobara
+            if (active == 1 && lanLink && ethHwOk && S.useDhcp && !ethDhcpActive && mb.clients() == 0 &&
+                (uint32_t)(now - lastDhcpRetry) > ETH_DHCP_RETRY_MS)
+            {
+                lastDhcpRetry = now;
+                logLine("[ETH] On fallback IP. Retrying DHCP...");
+                startEthernet();
+            }
         }
         if (active == 1 && S.useDhcp && ethDhcpActive && ethHwOk && (uint32_t)(now - lastEthMaint) > 500)
         {
@@ -409,6 +452,11 @@ void netTask(void *pv)
         {
             lastReadyChk = now;
             netReady = ifaceIpReady();
+            if (netReady && serversRunning && curIfaceIp() != boundIp)
+            {
+                logLine("[NET] Interface IP changed. Restarting servers.");
+                stopServers();
+            }
             if (netReady && !serversRunning)
                 startServers();
             else if (!netReady && serversRunning)
@@ -417,6 +465,8 @@ void netTask(void *pv)
         }
 
         // ---- pump ----
+        lstEthMb->idle();
+        lstEthHttp->idle();
         mb.service(S, changed);
         web.service(S);
 

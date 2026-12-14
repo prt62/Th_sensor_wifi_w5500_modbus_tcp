@@ -43,6 +43,8 @@
 #define MB_IDLE_TIMEOUT_MS  60000UL
 #define MB_TEMP_INVALID     0x7FFF          // sensor fault par temperature register ki value
 #define MB_HUM_INVALID      0xFFFF          // sensor fault par humidity register ki value
+#define MB_FRAME_TIMEOUT_MS 5000UL          // adhoora frame itni der me poora na ho to connection band (slow-drip DoS)
+#define MB_EVICT_IDLE_MS    10000UL         // slots full ho aur koi client itni der se chup ho to naye client ke liye evict
 #define MB_DATA_MAX_AGE_MS  15000UL         // itni der naya reading na aaye to "invalid"
 
 // ---- Web config -----------------------------------------------------------
@@ -60,11 +62,14 @@
 #define AUTH_SESSION_MS     300000UL
 #define AUTH_MAX_FAILS      5
 #define BT_RX_MAX           128
+#define BT_PARTIAL_TIMEOUT_MS 3000UL        // '#' na aaye to adhoora command itni der baad discard (command ab '#' par execute hota hai)
 
 // ---- Network --------------------------------------------------------------
 #define WIFI_FAILOVER_MS      10000UL       // Wi-Fi primary: itni der Wi-Fi down ho + LAN up ho to LAN par
 #define WIFI_FORCE_RECONNECT_MS 60000UL     // Wi-Fi itni der down ho to dobara connect try
 #define LAN_STABLE_MS         3000UL        // LAN wapas tabhi jab link itni der stable ho (cable flap se bachne ke liye)
+#define ETH_DHCP_RETRY_MS     30000UL       // LAN fallback static IP par ho to itne gap se DHCP dobara try (jab koi Modbus client na ho)
+#define ETH_PROBE_MS          5000UL        // W5500 detect na hua ho to itne gap se dobara probe
 #define NET_CHECK_MS          500UL         // link/failover check interval
 #define RESCUE_AP_TIMEOUT_MS  600000UL      // CONFIG# ke baad AP itni der chalega
 #define RESCUE_AP_CHANNEL     1

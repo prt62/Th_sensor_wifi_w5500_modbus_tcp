@@ -14,6 +14,7 @@ static Preferences       s_prefs;
 static bool              s_nvsReady = false;
 static Settings          s_cur;
 static std::atomic<uint32_t> s_ver{1};
+static bool              s_lastPersistOk = true;
 
 static void appendErr(char *err, size_t n, const char *msg)
 {
@@ -121,49 +122,65 @@ bool settingsValidate(const Settings &s, char *err, size_t errLen)
 }
 
 // ---- NVS helpers (sirf mutex ke andar) --------------------------------------
-static void nvsPutStr(const char *key, const char *val)
+// Har helper: sirf badli hui value likhta hai, phir READ-BACK se verify karta hai (Preferences::putString("")
+// success par bhi 0 return karta hai, isliye return value par bharosa nahi). false = flash me nahi gaya.
+static bool nvsPutStr(const char *key, const char *val)
 {
     char old[72];
     old[0] = '\0';
     size_t r = s_prefs.getString(key, old, sizeof(old));
-    if (r == 0 || strcmp(old, val) != 0)
-        s_prefs.putString(key, val);
+    if (r != 0 && strcmp(old, val) == 0)
+        return true;
+    s_prefs.putString(key, val);
+    char chk[72];
+    chk[0] = '\0';
+    size_t r2 = s_prefs.getString(key, chk, sizeof(chk));
+    return strcmp(chk, val) == 0 && (val[0] == '\0' || r2 != 0);
 }
-static void nvsPutU8(const char *key, uint8_t v)
+static bool nvsPutU8(const char *key, uint8_t v)
 {
-    if (s_prefs.getUChar(key, 0xFE) != v || s_prefs.getUChar(key, 0xFF) != v)
-        s_prefs.putUChar(key, v);
+    if (s_prefs.getUChar(key, 0xFE) == v && s_prefs.getUChar(key, 0xFF) == v)
+        return true;
+    s_prefs.putUChar(key, v);
+    return s_prefs.getUChar(key, 0xFE) == v && s_prefs.getUChar(key, 0xFF) == v;
 }
-static void nvsPutInt(const char *key, int v)
+static bool nvsPutInt(const char *key, int v)
 {
-    if (s_prefs.getInt(key, -1000) != v || s_prefs.getInt(key, -1001) != v)
-        s_prefs.putInt(key, v);
+    if (s_prefs.getInt(key, -1000) == v && s_prefs.getInt(key, -1001) == v)
+        return true;
+    s_prefs.putInt(key, v);
+    return s_prefs.getInt(key, -1000) == v && s_prefs.getInt(key, -1001) == v;
 }
-static void nvsPutU16(const char *key, uint16_t v)
+static bool nvsPutU16(const char *key, uint16_t v)
 {
-    if (s_prefs.getUShort(key, 0) != v || s_prefs.getUShort(key, 1) != v)
-        s_prefs.putUShort(key, v);
+    if (s_prefs.getUShort(key, 0) == v && s_prefs.getUShort(key, 1) == v)
+        return true;
+    s_prefs.putUShort(key, v);
+    return s_prefs.getUShort(key, 0) == v && s_prefs.getUShort(key, 1) == v;
 }
 
-static void persist(const Settings &n)
+// true = sab kuch flash me verify ho gaya. false = NVS available nahi ya koi write fail.
+static bool persist(const Settings &n)
 {
     if (!s_nvsReady)
-        return;
+        return false;
+    bool ok = true;
     // Key names purane firmware jaise rakhe hain -> field devices ki settings compatible rehti hain.
-    nvsPutU8("failover", n.failover ? 1 : 0);
-    nvsPutInt("c_mode", n.commMode);        // purane firmware ne Int type me save kiya tha
-    nvsPutStr("w_ssid", n.wifiSsid);
-    nvsPutStr("w_pass", n.wifiPass);
-    nvsPutInt("l_dhcp", n.useDhcp ? 1 : 0);
-    nvsPutStr("l_ip", n.ip);
-    nvsPutStr("l_sn", n.sn);
-    nvsPutStr("l_gw", n.gw);
-    nvsPutStr("l_dns", n.dns);
-    nvsPutStr("bt_pass", n.adminPass);
-    nvsPutU8("mb_unit", n.unitId);
-    nvsPutU16("mb_port", n.mbPort);
-    nvsPutStr("mb_allow", n.allowIp);
-    nvsPutU8("web_en", n.webEnabled ? 1 : 0);
+    ok &= nvsPutU8("failover", n.failover ? 1 : 0);
+    ok &= nvsPutInt("c_mode", n.commMode);        // purane firmware ne Int type me save kiya tha
+    ok &= nvsPutStr("w_ssid", n.wifiSsid);
+    ok &= nvsPutStr("w_pass", n.wifiPass);
+    ok &= nvsPutInt("l_dhcp", n.useDhcp ? 1 : 0);
+    ok &= nvsPutStr("l_ip", n.ip);
+    ok &= nvsPutStr("l_sn", n.sn);
+    ok &= nvsPutStr("l_gw", n.gw);
+    ok &= nvsPutStr("l_dns", n.dns);
+    ok &= nvsPutStr("bt_pass", n.adminPass);
+    ok &= nvsPutU8("mb_unit", n.unitId);
+    ok &= nvsPutU16("mb_port", n.mbPort);
+    ok &= nvsPutStr("mb_allow", n.allowIp);
+    ok &= nvsPutU8("web_en", n.webEnabled ? 1 : 0);
+    return ok;
 }
 
 static void loadAndSanitize(Settings &s)
@@ -211,6 +228,7 @@ void settingsInit()
 {
     s_mtx = xSemaphoreCreateMutex();
     s_nvsReady = s_prefs.begin(NVS_NAMESPACE, false);
+    s_lastPersistOk = s_nvsReady;
     if (!s_nvsReady)
         logLine("[SYS_WARN] NVS init failed. Settings will not persist.");
     xSemaphoreTake(s_mtx, portMAX_DELAY);
@@ -248,9 +266,18 @@ void settingsTxnBegin(Settings &work)
 bool settingsTxnCommit(const Settings &work, char *err, size_t errLen)
 {
     bool ok = settingsValidate(work, err, errLen);
+    // Password policy: purana (legacy, 1..31) password load par tolerate hota hai, par BADALNE par hamesha
+    // passwordAcceptable() (6..31, no space, no '#') lagta hai - web, BT aur koi bhi naya caller same rule.
+    if (ok && strcmp(work.adminPass, s_cur.adminPass) != 0 && !passwordAcceptable(work.adminPass))
+    {
+        appendErr(err, errLen, "Password must be 6-31 printable chars, no spaces, no '#'.");
+        ok = false;
+    }
     if (ok)
     {
-        persist(work);
+        s_lastPersistOk = persist(work);
+        if (!s_lastPersistOk)
+            logLine("[SYS_ERR] Settings applied in RAM but NOT stored in flash (NVS unavailable/write failed).");
         s_cur = work;
         s_ver.fetch_add(1);
     }
@@ -263,11 +290,15 @@ void settingsTxnAbort()
     xSemaphoreGive(s_mtx);
 }
 
+bool settingsLastWritePersisted() { return s_lastPersistOk; }
+bool settingsNvsReady() { return s_nvsReady; }
+
 bool settingsFactoryReset()
 {
     xSemaphoreTake(s_mtx, portMAX_DELAY);
     if (s_nvsReady)
         s_prefs.clear();
+    s_lastPersistOk = s_nvsReady;
     settingsDefaults(s_cur);
     s_ver.fetch_add(1);
     xSemaphoreGive(s_mtx);

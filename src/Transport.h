@@ -22,6 +22,8 @@ public:
     virtual void stop() = 0;
     virtual bool accept(Conn &out) = 0;       // naya (untracked) connection de do
     virtual void release(Conn &c) = 0;        // close + free + untrack
+    virtual bool writable(Conn &, size_t) { return true; } // false = TX buffer me jagah nahi: write() lib me atak sakta hai
+    virtual void idle() {}                    // net task har loop me bulata hai: stopped listener par aaye connections ko turant band karo
 };
 
 Listener *makeWifiListener(uint16_t port);
