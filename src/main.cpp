@@ -49,7 +49,7 @@ static TaskHandle_t g_hNet = NULL, g_hBt = NULL;
 
 void setup()
 {
-    logInit();
+    bool logMutexOk = logInit(); // false: logging bina lock chalegi (sirf lines mix ho sakti hain)
     Serial.begin(115200);
     delay(500);
     sharedInit();
@@ -59,8 +59,17 @@ void setup()
     ledInit();
     wdtInit();
     wdtFeedNow();
-    settingsInit();
+    if (!settingsInit())
+    {
+        // Settings mutex ke bina saved config load/update safe nahi (galat Slave ID/port ke saath chalna bhi theek nahi).
+        // Heap kami hi wajah hogi: saaf error de kar reboot (TPL5010 + restart dono recovery dete hain).
+        logf("[SYS_ERR] Settings init failed (mutex). Free heap=%u. Rebooting.", (unsigned)ESP.getFreeHeap());
+        delay(1000);
+        esp_restart();
+    }
     wdtFeedNow();
+    if (!logMutexOk)
+        logLine("[SYS_WARN] Log mutex missing: log lines may interleave.");
 
     uint64_t chipid = ESP.getEfuseMac();
     uint8_t *mac = (uint8_t *)&chipid;

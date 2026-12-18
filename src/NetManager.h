@@ -6,3 +6,4 @@
 // ============================================================================
 void netInit();                 // setup() me, tasks start hone se pehle
 void netTask(void *pv);         // FreeRTOS task body
+void netStep();                 // netTask ki ek iteration (host tests)

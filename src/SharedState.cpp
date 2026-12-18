@@ -14,7 +14,8 @@ static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static RegSnapshot  s_regs = {(int16_t)MB_TEMP_INVALID, (uint16_t)MB_HUM_INVALID, false};
 static uint32_t     s_regsMs = 0;
 static bool         s_regsEver = false;
-static NetStatus    s_net = {2, false, false, 0, false, 0};
+static NetStatus    s_net = {2, false, false, 0, false, 0, 0};
+static std::atomic<uint8_t> s_rescueState{RESCUE_IDLE};
 static char         s_rescuePass[16] = "";
 
 static std::atomic<uint32_t> s_req{0};
@@ -121,6 +122,9 @@ void hbNetBeat() { s_hbNet.store(millis()); }
 void hbBtBeat()  { s_hbBt.store(millis()); }
 uint32_t hbNetAgeMs() { return (uint32_t)(millis() - s_hbNet.load()); }
 uint32_t hbBtAgeMs()  { return (uint32_t)(millis() - s_hbBt.load()); }
+
+void rescueSetState(RescueState s) { s_rescueState.store((uint8_t)s); }
+RescueState rescueGetState() { return (RescueState)s_rescueState.load(); }
 
 void rescueSetPass(const char *pass)
 {

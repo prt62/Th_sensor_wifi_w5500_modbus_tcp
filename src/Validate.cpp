@@ -197,3 +197,48 @@ const char *htmlEscChar(char c)
     default:   return nullptr;
     }
 }
+
+int maskPrefixLen(const char *mask)
+{
+    uint8_t b[4];
+    if (!parseIPv4(mask, b))
+        return -1;
+    uint32_t m = toU32(b);
+    if (m == 0)
+        return -1;
+    uint32_t inv = ~m;
+    if ((inv & (inv + 1u)) != 0)
+        return -1;
+    int n = 0;
+    while (m & 0x80000000u)
+    {
+        n++;
+        m <<= 1;
+    }
+    return n;
+}
+
+bool ipIsNetworkOrBroadcast(const char *ip, const char *mask)
+{
+    uint8_t a[4], m[4];
+    if (!parseIPv4(ip, a) || !parseIPv4(mask, m))
+        return false;
+    uint32_t host = toU32(a) & ~toU32(m);
+    return host == 0 || host == ~toU32(m);
+}
+
+bool isLinkLocal(const char *ip)
+{
+    uint8_t a[4];
+    return parseIPv4(ip, a) && a[0] == 169 && a[1] == 254;
+}
+
+bool isUsableDnsIP(const char *s)
+{
+    uint8_t b[4];
+    if (!parseIPv4(s, b))
+        return false;
+    if (b[0] == 0 || b[0] == 127 || b[0] >= 224) // 0.x, loopback, multicast/broadcast
+        return false;
+    return true;
+}

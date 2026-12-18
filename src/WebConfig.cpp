@@ -211,16 +211,30 @@ void WebConfig::service(const Settings &s)
         while (l->accept(n))
         {
             bool apNet = (n.remote[0] == 192 && n.remote[1] == 168 && n.remote[2] == 4);
-            // web disabled ho to sirf rescue-AP subnet allow hai
-            if ((!s.webEnabled && !apNet) || cur_.c)
+            // MANAGEMENT NETWORK RESTRICTION: HTTP plain-text hai (Basic auth encrypted nahi), isliye page sirf device ke
+            // apne subnet (ya rescue-AP subnet) se. Routed/doosre VLAN ke clients ko response hi nahi. Mask maloom na ho to fail-closed.
+            NetStatus ns = sharedGetNetStatus();
+            bool sameNet = ns.ipUp && ns.mask != 0 && (((uint32_t)n.remote) & ns.mask) == (ns.ip & ns.mask);
+            bool allowed = apNet || (s.webEnabled && sameNet);
+            if (!allowed)
             {
-                if (s.webEnabled || apNet)
+                static uint32_t lastBlockLog = 0;
+                if (s.webEnabled && (uint32_t)(millis() - lastBlockLog) > 10000UL)
                 {
-                    Out o(n.c);
-                    sendHead(o, 503, "text/plain", "Retry-After: 2\r\n");
-                    o.str("Busy");
-                    o.flush();
+                    lastBlockLog = millis();
+                    logf("[WEB] Blocked off-subnet client %u.%u.%u.%u (management network only).",
+                         (unsigned)n.remote[0], (unsigned)n.remote[1], (unsigned)n.remote[2], (unsigned)n.remote[3]);
                 }
+                l->release(n);
+                n = Conn();
+                continue;
+            }
+            if (cur_.c)
+            {
+                Out o(n.c);
+                sendHead(o, 503, "text/plain", "Retry-After: 2\r\n");
+                o.str("Busy");
+                o.flush();
                 l->release(n);
                 n = Conn();
                 continue;
@@ -379,7 +393,7 @@ WebConfig::AuthResult WebConfig::authCheck(const Settings &s, const char *head, 
                 // dono compare hamesha chalte hain (short-circuit nahi)
                 bool u = constTimeEquals((const char *)dec, WEB_USER, 16);
                 bool p = constTimeEquals(colon + 1, s.adminPass, 32);
-                good = (u & p);
+                good = (u & p) && settingsCredState() != CRED_LOCKED; // unprovisioned: placeholder password kabhi match nahi hota (explicit)
             }
         }
         memset(dec, 0, sizeof(dec));
@@ -509,8 +523,9 @@ void WebConfig::sendPage(const Settings &s)
     o.str(DEVICE_BRAND);
     o.str(" T&amp;H Sensor Setup</h2>");
 
-    if (settingsIsDefaultPassword())
-        o.str("<div class='warn'>Default password in use. Please set a new password below.</div>");
+    if (settingsMustChangePassword())
+        o.str("<div class='warn'>Setup mode: this device has no password of its own yet. Set a new password below "
+              "(settings cannot be saved until you do).</div>");
 
     // ---- live status ----
     o.str("<div class='st'><div>");
@@ -618,8 +633,11 @@ void WebConfig::handleSave(const char *body, size_t n)
     localErr[0] = '\0';
     char err[200];
     err[0] = '\0';
+    bool persisted = false;
+    const bool mustChange = settingsMustChangePassword(); // mutex ke BAHAR (lambda ke andar settings API nahi bulana)
 
     bool ok = settingsUpdate([&](Settings &s) -> bool {
+        if (mustChange && npass[0] == '\0') { copyStr(localErr, sizeof(localErr), "Setup mode: set a new password first."); return false; }
         char *e;
         long u = strtol(unit, &e, 10);
         if (unit[0] == '\0' || *e != '\0' || u < 1 || u > 247) { copyStr(localErr, sizeof(localErr), "Slave ID must be 1-247."); return false; }
@@ -659,7 +677,7 @@ void WebConfig::handleSave(const char *body, size_t n)
         s.webEnabled = (strcmp(web, "0") != 0);
         s.failover = (strcmp(fo, "0") != 0);
         return true;
-    }, err, sizeof(err));
+    }, err, sizeof(err), &persisted);
 
     if (!ok)
     {
@@ -667,7 +685,7 @@ void WebConfig::handleSave(const char *body, size_t n)
         return;
     }
 
-    if (!settingsLastWritePersisted())
+    if (!persisted)
     {
         // RAM me lag gaya (net task live apply karega) par flash me NAHI gaya: restart karne se change gayab ho jaata
         sendSimple(200, "Applied - NOT saved",

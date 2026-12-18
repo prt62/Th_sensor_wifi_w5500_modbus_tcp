@@ -4,7 +4,7 @@
 // -> Core0 (BT task) aur Core1 (net task / loop) ki lines kabhi mix nahi hoti.
 #include <Arduino.h>
 
-void logInit();
+bool logInit();                         // false = mutex ban nahi paya: logging unlocked chalegi (lines mix ho sakti hain), device nahi rukta
 void logLine(const char *msg);
 void logf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
@@ -13,8 +13,12 @@ void logf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void btSetAuthed(bool authed);
 void btReply(const char *msg);
 void btReplyf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+// Sensitive jawab (jaise rescue AP password): SIRF Bluetooth client ko - USB serial log me kabhi nahi.
+void btReplyPrivate(const char *msg);
+void btReplyfPrivate(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
-void btBegin(const char *name);
-bool btHasClient();
+void btBegin(const char *name);         // fixed pairing PIN (setup code) set + bonded-peer enforcement register
+void btService();                       // BT task se har loop: naye peer ka bond check (BT_REQUIRE_BONDING)
+bool btHasClient();                     // true sirf jab peer allowed ho (bonded)
 int  btAvailable();
 int  btRead();

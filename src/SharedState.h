@@ -29,6 +29,7 @@ struct NetStatus
     uint32_t ip;          // IPAddress ki uint32 form
     bool     rescueAp;    // CONFIG# wala AP chal raha hai
     uint8_t  mbClients;   // connected Modbus clients
+    uint32_t mask;        // active interface ka subnet mask (IPAddress uint32); 0 = maloom nahi
 };
 
 enum : uint32_t
@@ -63,6 +64,11 @@ void        hbNetBeat();
 void        hbBtBeat();
 uint32_t    hbNetAgeMs();
 uint32_t    hbBtAgeMs();
+
+// Rescue AP lifecycle (net task likhta hai, BT/web padhte hain). BT "CONFIG#" tabhi password dikhata hai jab state == ON.
+enum RescueState : uint8_t { RESCUE_IDLE = 0, RESCUE_STARTING = 1, RESCUE_ON = 2, RESCUE_FAILED = 3 };
+void        rescueSetState(RescueState s);
+RescueState rescueGetState();
 
 void        rescueSetPass(const char *pass);
 void        rescueGetPass(char *out, size_t n);

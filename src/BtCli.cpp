@@ -24,11 +24,15 @@ char     rxBuf[BT_RX_MAX + 1];
 int      rxIdx = 0;
 bool     rxOverflow = false;
 
-void reportUpdate(bool ok, const char *okMsg, const char *err)
+// ok = RAM me lag gaya; persisted = flash me verify ho gaya. "saved" tabhi bolo jab persisted.
+void reportUpdate(bool ok, bool persisted, const char *okMsg, const char *err)
 {
     if (ok)
     {
-        btReply(okMsg);
+        if (persisted)
+            btReply(okMsg);
+        else
+            btReplyf("[WARN] NOT SAVED to flash (applied in RAM only, reverts at restart; service NVS). %s", okMsg);
         reqPost(REQ_NET_APPLY);
     }
     else
@@ -55,6 +59,8 @@ void doGet()
                  (unsigned)s.mbPort, (unsigned)s.unitId, s.allowIp[0] ? s.allowIp : "any",
                  s.webEnabled ? "enabled" : "disabled",
                  r.valid ? "OK" : "FAULT (registers report invalid markers)");
+        if (settingsMustChangePassword())
+            strncat(msg, "PASSWORD: NOT SET - setup mode (send PASS,new#)\r\n", sizeof(msg) - strlen(msg) - 1);
         if (r.valid)
         {
             size_t l = strlen(msg);
@@ -80,18 +86,36 @@ void doRescue()
 {
     NetStatus ns = sharedGetNetStatus();
     IPAddress ia(ns.ip);
-    if (ns.ipUp)
-        btReplyf("[CONFIG] Config page: http://%u.%u.%u.%u", (unsigned)ia[0], (unsigned)ia[1], (unsigned)ia[2], (unsigned)ia[3]);
     static const char ALPHA[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 32 symbols: koi modulo bias nahi, confusing chars (0/O/1/I) nahi
     char pass[16];
     for (int i = 0; i < 12; i++)
         pass[i] = ALPHA[esp_random() & 31u];
     pass[12] = '\0';
     rescueSetPass(pass);
+    rescueSetState(RESCUE_STARTING);
     reqPost(REQ_RESCUE_START);
-    btReplyf("[CONFIG] Rescue Wi-Fi AP: %s_Setup_%s", DEVICE_BRAND, g_macTail);
-    btReplyf("[CONFIG] AP password: %s  (valid 10 min)", pass);
-    btReply("[CONFIG] Connect, then open http://192.168.4.1  (login: admin / device password)");
+    // Password tabhi dikhao jab AP sach me chal pada (net task softAP() ka natija state me likhta hai).
+    uint32_t t0 = millis();
+    RescueState st = rescueGetState();
+    while (st == RESCUE_STARTING && (uint32_t)(millis() - t0) < RESCUE_WAIT_MS)
+    {
+        hbBtBeat();
+        delay(50);
+        st = rescueGetState();
+    }
+    if (st == RESCUE_ON)
+    {
+        if (ns.ipUp)
+            btReplyf("[CONFIG] Config page: http://%u.%u.%u.%u", (unsigned)ia[0], (unsigned)ia[1], (unsigned)ia[2], (unsigned)ia[3]);
+        btReplyf("[CONFIG] Rescue Wi-Fi AP: %s_Setup_%s", DEVICE_BRAND, g_macTail);
+        btReplyfPrivate("[CONFIG] AP password: %s  (valid 10 min)", pass); // USB serial log me NAHI jaata
+        btReply("[CONFIG] Connect, then open http://192.168.4.1  (login: admin / device password)");
+    }
+    else if (st == RESCUE_FAILED)
+        btReply("[ERR] Rescue AP failed to start (Wi-Fi softAP error). Send CONFIG# to retry.");
+    else
+        btReply("[WARN] Rescue AP is still starting. Send CONFIG# again in a few seconds.");
+    memset(pass, 0, sizeof(pass));
 }
 
 void processCommand(char *cmd)
@@ -100,6 +124,7 @@ void processCommand(char *cmd)
         return;
     char err[160];
     err[0] = '\0';
+    bool persisted = false;
 
     if (strncmp(cmd, "AUTH,", 5) == 0)
     {
@@ -115,6 +140,13 @@ void processCommand(char *cmd)
         }
         Settings s;
         settingsGet(s);
+        if (settingsCredState() == CRED_LOCKED) // unprovisioned: explicit refusal (placeholder password par nirbhar nahi)
+        {
+            authed = false;
+            memset(&s, 0, sizeof(s));
+            btReply("[AUTH] Device is not provisioned: remote login disabled (provision a setup code over USB).");
+            return;
+        }
         if (constTimeEquals(cmd + 5, s.adminPass, sizeof(s.adminPass)))
         {
             authed = true;
@@ -125,6 +157,7 @@ void processCommand(char *cmd)
         }
         else
         {
+            authed = false; // fail hone par koi pehla session bhi invalid (re-AUTH zaroori)
             failCount++;
             btReply("[AUTH] FAILED.");
             if (failCount >= AUTH_MAX_FAILS)
@@ -151,29 +184,36 @@ void processCommand(char *cmd)
     }
     lastAuthMs = millis();
 
+    // Setup mode (password abhi set nahi): sirf PASS aur HELP. Baaki sab password badalne ke baad.
+    if (settingsMustChangePassword() && strcmp(cmd, "HELP") != 0 && strncmp(cmd, "PASS,", 5) != 0)
+    {
+        btReply("[ERR] Setup mode: set a new device password first -> PASS,newpassword#");
+        return;
+    }
+
     if (strcmp(cmd, "HELP") == 0)
         doHelp();
     else if (strcmp(cmd, "CONFIG") == 0)
         doRescue();
     else if (strcmp(cmd, "WIFI") == 0)
     {
-        bool ok = settingsUpdate([](Settings &s) { s.commMode = 2; return true; }, err, sizeof(err));
-        reportUpdate(ok, "[CMD] Preferred Mode: Wi-Fi", err);
+        bool ok = settingsUpdate([](Settings &s) { s.commMode = 2; return true; }, err, sizeof(err), &persisted);
+        reportUpdate(ok, persisted, "[CMD] Preferred Mode: Wi-Fi", err);
     }
     else if (strcmp(cmd, "LAN") == 0)
     {
-        bool ok = settingsUpdate([](Settings &s) { s.commMode = 1; return true; }, err, sizeof(err));
-        reportUpdate(ok, "[CMD] Preferred Mode: LAN", err);
+        bool ok = settingsUpdate([](Settings &s) { s.commMode = 1; return true; }, err, sizeof(err), &persisted);
+        reportUpdate(ok, persisted, "[CMD] Preferred Mode: LAN", err);
     }
     else if (strcmp(cmd, "DHCP") == 0)
     {
-        bool ok = settingsUpdate([](Settings &s) { s.useDhcp = true; return true; }, err, sizeof(err));
-        reportUpdate(ok, "[CMD] IP MODE SET TO DHCP", err);
+        bool ok = settingsUpdate([](Settings &s) { s.useDhcp = true; return true; }, err, sizeof(err), &persisted);
+        reportUpdate(ok, persisted, "[CMD] IP MODE SET TO DHCP", err);
     }
     else if (strcmp(cmd, "STATIC") == 0)
     {
-        bool ok = settingsUpdate([](Settings &s) { s.useDhcp = false; return true; }, err, sizeof(err));
-        reportUpdate(ok, "[CMD] IP MODE SET TO STATIC", err);
+        bool ok = settingsUpdate([](Settings &s) { s.useDhcp = false; return true; }, err, sizeof(err), &persisted);
+        reportUpdate(ok, persisted, "[CMD] IP MODE SET TO STATIC", err);
     }
     else if (strcmp(cmd, "LOG") == 0)
     {
@@ -183,9 +223,14 @@ void processCommand(char *cmd)
     }
     else if (strcmp(cmd, "FACTORY") == 0)
     {
-        btReply("[CMD] FACTORY RESET! Restarting...");
-        settingsFactoryReset();
-        requestRestart(800);
+        if (settingsFactoryReset(err, sizeof(err)))
+        {
+            authed = false;
+            btReply("[CMD] FACTORY RESET done. Device is back in SETUP mode (setup code on label). Restarting...");
+            requestRestart(800);
+        }
+        else
+            btReplyf("[ERR] Factory reset NOT performed: %s", err[0] ? err : "failed.");
     }
     else if (strcmp(cmd, "REST") == 0)
     {
@@ -199,16 +244,19 @@ void processCommand(char *cmd)
             btReply("[ERR] Password must be 6-31 printable chars (no spaces, no '#').");
         else
         {
-            bool ok = settingsUpdate([np](Settings &s) { copyStr(s.adminPass, sizeof(s.adminPass), np); return true; }, err, sizeof(err));
+            bool ok = settingsUpdate([np](Settings &s) { copyStr(s.adminPass, sizeof(s.adminPass), np); return true; }, err, sizeof(err), &persisted);
             if (ok)
             {
                 authed = false; // session turant lock
                 failCount = 0;
                 lockRounds = 0;
-                btReply("[CMD] PASSWORD UPDATED (web + Bluetooth). Session locked.");
+                if (persisted)
+                    btReply("[CMD] PASSWORD UPDATED and saved (web + Bluetooth). Session locked.");
+                else
+                    btReply("[WARN] PASSWORD CHANGED IN RAM ONLY - NOT saved to flash, reverts at restart. Session locked.");
             }
             else
-                reportUpdate(false, "", err);
+                reportUpdate(false, false, "", err);
         }
     }
     else if (strncmp(cmd, "IP,", 3) == 0)
@@ -221,8 +269,8 @@ void processCommand(char *cmd)
             bool ok = settingsUpdate([ip](Settings &s) {
                 copyStr(s.ip, sizeof(s.ip), ip);
                 s.useDhcp = false;
-                return true; }, err, sizeof(err));
-            reportUpdate(ok, "[CMD] STATIC IP SET (same IP for Wi-Fi and LAN)", err);
+                return true; }, err, sizeof(err), &persisted);
+            reportUpdate(ok, persisted, "[CMD] STATIC IP SET (same IP for Wi-Fi and LAN)", err);
             if (!ok)
                 btReply("[HINT] Subnet/gateway different? Use NET,ip,subnet,gateway,dns# then STATIC#");
         }
@@ -250,8 +298,8 @@ void processCommand(char *cmd)
                     copyStr(s.sn, sizeof(s.sn), sn);
                     copyStr(s.gw, sizeof(s.gw), gw);
                     copyStr(s.dns, sizeof(s.dns), dns);
-                    return true; }, err, sizeof(err));
-                reportUpdate(ok, "[CMD] STATIC NET CONFIG UPDATED", err);
+                    return true; }, err, sizeof(err), &persisted);
+                reportUpdate(ok, persisted, "[CMD] STATIC NET CONFIG UPDATED", err);
             }
         }
         else
@@ -272,8 +320,8 @@ void processCommand(char *cmd)
                 bool ok = settingsUpdate([&](Settings &s) {
                     copyStr(s.wifiSsid, sizeof(s.wifiSsid), ssid);
                     copyStr(s.wifiPass, sizeof(s.wifiPass), pw);
-                    return true; }, err, sizeof(err));
-                reportUpdate(ok, "[CMD] WIFI UPDATED", err);
+                    return true; }, err, sizeof(err), &persisted);
+                reportUpdate(ok, persisted, "[CMD] WIFI UPDATED", err);
             }
         }
         else
@@ -286,8 +334,8 @@ void processCommand(char *cmd)
         else
         {
             bool en = (cmd[9] == '1');
-            bool ok = settingsUpdate([en](Settings &s) { s.failover = en; return true; }, err, sizeof(err));
-            reportUpdate(ok, en ? "[CMD] FAILOVER ENABLED" : "[CMD] FAILOVER DISABLED (stays on preferred interface)", err);
+            bool ok = settingsUpdate([en](Settings &s) { s.failover = en; return true; }, err, sizeof(err), &persisted);
+            reportUpdate(ok, persisted, en ? "[CMD] FAILOVER ENABLED" : "[CMD] FAILOVER DISABLED (stays on preferred interface)", err);
         }
     }
     else if (strncmp(cmd, "ID,", 3) == 0)
@@ -298,8 +346,8 @@ void processCommand(char *cmd)
             btReply("[ERR] Slave ID must be 1-247");
         else
         {
-            bool ok = settingsUpdate([v](Settings &s) { s.unitId = (uint8_t)v; return true; }, err, sizeof(err));
-            reportUpdate(ok, "[CMD] MODBUS SLAVE ID UPDATED", err);
+            bool ok = settingsUpdate([v](Settings &s) { s.unitId = (uint8_t)v; return true; }, err, sizeof(err), &persisted);
+            reportUpdate(ok, persisted, "[CMD] MODBUS SLAVE ID UPDATED", err);
         }
     }
     else if (strncmp(cmd, "MBPORT,", 7) == 0)
@@ -310,14 +358,16 @@ void processCommand(char *cmd)
             btReply("[ERR] Port must be 1-65535");
         else
         {
-            bool ok = settingsUpdate([v](Settings &s) { s.mbPort = (uint16_t)v; return true; }, err, sizeof(err));
-            if (ok)
+            bool ok = settingsUpdate([v](Settings &s) { s.mbPort = (uint16_t)v; return true; }, err, sizeof(err), &persisted);
+            if (ok && persisted)
             {
-                btReply("[CMD] MODBUS PORT UPDATED. Restarting to apply...");
+                btReply("[CMD] MODBUS PORT SAVED. Restarting to apply...");
                 requestRestart(1200);
             }
+            else if (ok) // defensive: Settings port change bina persist ke commit karta hi nahi
+                btReply("[ERR] Modbus port not saved to flash; no restart.");
             else
-                reportUpdate(false, "", err);
+                reportUpdate(false, false, "", err);
         }
     }
     else if (strncmp(cmd, "ALLOW,", 6) == 0)
@@ -328,8 +378,8 @@ void processCommand(char *cmd)
             btReply("[ERR] Usage: ALLOW,ip# or ALLOW,ANY#");
         else
         {
-            bool ok = settingsUpdate([v, any](Settings &s) { copyStr(s.allowIp, sizeof(s.allowIp), any ? "" : v); return true; }, err, sizeof(err));
-            reportUpdate(ok, any ? "[CMD] MODBUS CLIENT FILTER: any IP" : "[CMD] MODBUS CLIENT FILTER UPDATED", err);
+            bool ok = settingsUpdate([v, any](Settings &s) { copyStr(s.allowIp, sizeof(s.allowIp), any ? "" : v); return true; }, err, sizeof(err), &persisted);
+            reportUpdate(ok, persisted, any ? "[CMD] MODBUS CLIENT FILTER: any IP" : "[CMD] MODBUS CLIENT FILTER UPDATED", err);
         }
     }
     else if (strncmp(cmd, "WEB,", 4) == 0)
@@ -339,8 +389,8 @@ void processCommand(char *cmd)
         else
         {
             bool en = (cmd[4] == '1');
-            bool ok = settingsUpdate([en](Settings &s) { s.webEnabled = en; return true; }, err, sizeof(err));
-            reportUpdate(ok, en ? "[CMD] WEB CONFIG ENABLED" : "[CMD] WEB CONFIG DISABLED", err);
+            bool ok = settingsUpdate([en](Settings &s) { s.webEnabled = en; return true; }, err, sizeof(err), &persisted);
+            reportUpdate(ok, persisted, en ? "[CMD] WEB CONFIG ENABLED" : "[CMD] WEB CONFIG DISABLED", err);
         }
     }
     else if (strncmp(cmd, "SERVER,", 7) == 0 || strncmp(cmd, "DATA,", 5) == 0 ||
@@ -352,6 +402,7 @@ void processCommand(char *cmd)
 
 void pollBluetooth()
 {
+    btService(); // naye BT peer ka bonded-check (unpaired = disconnect)
     bool conn = btHasClient();
     static bool wasConn = false;
     if (authed && (uint32_t)(millis() - lastAuthMs) > AUTH_SESSION_MS)

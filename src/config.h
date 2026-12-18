@@ -62,6 +62,25 @@
 #define AUTH_SESSION_MS     300000UL
 #define AUTH_MAX_FAILS      5
 #define BT_RX_MAX           128
+
+// ---- Credential provisioning (docs/PROVISIONING.md) ------------------------------------------------------
+#define NVS_PROV_NAMESPACE  "provision"     // factory-written, factory reset isko NAHI chhoota
+#define PROV_CODE_MIN       8               // per-device setup code (label par chhapa) = initial admin password + BT pairing PIN
+#define PROV_CODE_MAX       15              // BluetoothSerial::setPin() 16-byte buffer me bounds-check nahi karta -> 15 se zyada kabhi nahi
+#ifndef DEV_PRINT_SETUP_CODE
+#define DEV_PRINT_SETUP_CODE 0              // 1 = SIRF bench builds: unprovisioned device par code generate karke USB serial par ek baar print
+#endif
+
+// ---- Bluetooth link policy -------------------------------------------------------------------------------
+// BluetoothSerial (arduino-esp32 2.0.17) SPP server ko ESP_SPP_SEC_NONE se start karta hai. 1 = sirf BONDED (paired) peers allow,
+// baaki turant disconnect. Pairing PIN = setup code. Hardware par verify karna zaroori (docs/SECURITY.md).
+#ifndef BT_REQUIRE_BONDING
+#define BT_REQUIRE_BONDING  1
+#endif
+#define BT_MAX_BONDED       16
+
+#define RESCUE_START_TRIES  3               // WiFi.softAP() fail ho to itni baar try
+#define RESCUE_WAIT_MS      6000UL          // BT "CONFIG#" itni der tak AP ke asli natije ka intezar karta hai
 #define BT_PARTIAL_TIMEOUT_MS 3000UL        // '#' na aaye to adhoora command itni der baad discard (command ab '#' par execute hota hai)
 
 // ---- Network --------------------------------------------------------------
