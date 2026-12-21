@@ -75,6 +75,11 @@ int main()
 {
     settingsInit();
     Settings s; settingsGet(s);
+    // device 192.168.1.20/24 par (web page sirf same subnet se khulta hai)
+    { NetStatus ns = {2, true, true, (uint32_t)IPAddress(192, 168, 1, 20), false, 0, (uint32_t)IPAddress(255, 255, 255, 0)}; sharedSetNetStatus(ns); }
+    // =============== Default password ===============
+    CHECK(strcmp(s.adminPass, "12345") == 0 && settingsUsingDefaultPassword() && !settingsMustChangePassword());
+    CHECK(passwordAcceptable("12345") && !passwordAcceptable("1234") && !passwordAcceptable("ab#cd") && !passwordAcceptable("ab cd"));
     sharedPublishSensor(true, 25.34f, 55.3f);
 
     // =============== Modbus server ===============
@@ -98,6 +103,8 @@ int main()
 
         c->out.clear();
         c->feed(mbReq(3, 9, 4, 0, 1)); mb.service(s, false); CHECK(c->out.empty() && mb.clients() == 1); // other slave
+        c->feed(mbReq(5, 0, 4, 0, 1)); mb.service(s, false); CHECK(c->out.size() == 11);              // unit 0 ko bhi jawab
+        c->out.clear();
 
         std::string bad = mbReq(4, 1, 4, 0, 1); bad[3] = 7;                      // bad protocol id
         c->feed(bad); mb.service(s, false);
@@ -142,24 +149,24 @@ int main()
     {
         WebConfig w; FakeListener l; w.setListener(0, &l);
         settingsGet(s);
-        const std::string good = auth("admin", "123456");
+        const std::string good = auth("admin", "12345");
 
         std::string r = http(w, l, s, getReq("/", ""));
         CHECK(r.find("401") != std::string::npos && r.find("WWW-Authenticate") != std::string::npos);
 
         r = http(w, l, s, getReq("/", good));
         CHECK(r.find("200 OK") != std::string::npos);
-        CHECK(r.find("Slave ID") != std::string::npos && r.find("Default password") != std::string::npos);
+        CHECK(r.find("Slave ID") != std::string::npos && r.find("factory default password (12345)") != std::string::npos);
         CHECK(r.find("X-Frame-Options: DENY") != std::string::npos);
-        CHECK(r.find("value='123456'") == std::string::npos);                      // password kabhi page me nahi
+        CHECK(r.find("value='12345'") == std::string::npos);                      // password kabhi page me nahi
         std::string tok = csrfOf(r); CHECK(tok.size() == 16);
 
         r = http(w, l, s, getReq("/status.json", good));
         CHECK(r.find("\"temp\":25.34") != std::string::npos && r.find("\"hum\":55.3") != std::string::npos);
-        CHECK(r.find("123456") == std::string::npos);
+        CHECK(r.find("12345\"") == std::string::npos && r.find("pass") == std::string::npos);
 
         // valid save
-        std::string body = "csrf=" + tok + "&unit=7&mbport=1502&allow=&mode=2&dhcp=1&ip=192.168.1.100&sn=255.255.255.0&gw=192.168.1.1&dns=8.8.8.8&ssid=MyNet&wpass=secret123&npass=&npass2=&web=1";
+        std::string body = "csrf=" + tok + "&unit=7&mbport=1502&allow=&mode=2&dhcp=1&ip=192.168.1.100&sn=255.255.255.0&gw=192.168.1.1&dns=8.8.8.8&ssid=MyNet&wpass=secret123&web=1";
         r = http(w, l, s, postReq("/save", good, body));
         CHECK(r.find("Settings Saved") != std::string::npos);
         Settings n; settingsGet(n);
@@ -193,22 +200,37 @@ int main()
         r = http(w, l, n, getReq("/", good));
         CHECK(r.find("same IP settings are used on Wi-Fi and LAN") != std::string::npos && r.find("value='192.168.1.50'") != std::string::npos);
 
-        // password change: mismatch rejected, valid accepted
+        // settings save default password ke saath bhi allowed, password wahi rehta hai
+        settingsGet(n); CHECK(strcmp(n.adminPass, "12345") == 0 && settingsUsingDefaultPassword());
+
+        // password change (/password): galat current, mismatch, '#', chhota, same -> reject; valid -> accept
         r = http(w, l, n, getReq("/", good)); tok = csrfOf(r);
-        r = http(w, l, n, postReq("/save", good, "csrf=" + tok + "&unit=1&mbport=502&mode=2&dhcp=1&ssid=&web=1&npass=newpass1&npass2=other"));
-        CHECK(r.find("400") != std::string::npos);
+        CHECK(r.find("action='/password'") != std::string::npos);
+        r = http(w, l, n, postReq("/password", good, "csrf=" + tok + "&cpass=wrong&npass=newpass1&npass2=newpass1"));
+        CHECK(r.find("400") != std::string::npos && r.find("Current password is wrong") != std::string::npos);
         r = http(w, l, n, getReq("/", good)); tok = csrfOf(r);
-        r = http(w, l, n, postReq("/save", good, "csrf=" + tok + "&unit=1&mbport=502&mode=2&dhcp=1&ssid=&web=1&npass=new%23pass&npass2=new%23pass"));
+        r = http(w, l, n, postReq("/password", good, "csrf=" + tok + "&cpass=12345&npass=newpass1&npass2=other"));
+        CHECK(r.find("400") != std::string::npos && r.find("do not match") != std::string::npos);
+        r = http(w, l, n, getReq("/", good)); tok = csrfOf(r);
+        r = http(w, l, n, postReq("/password", good, "csrf=" + tok + "&cpass=12345&npass=new%23pass&npass2=new%23pass"));
         CHECK(r.find("400") != std::string::npos);                                  // '#' not allowed
         r = http(w, l, n, getReq("/", good)); tok = csrfOf(r);
-        r = http(w, l, n, postReq("/save", good, "csrf=" + tok + "&unit=1&mbport=502&mode=2&dhcp=1&ssid=&web=1&npass=newpass1&npass2=newpass1"));
-        CHECK(r.find("Settings Saved") != std::string::npos);
-        settingsGet(n); CHECK(strcmp(n.adminPass, "newpass1") == 0);
+        r = http(w, l, n, postReq("/password", good, "csrf=" + tok + "&cpass=12345&npass=abcd&npass2=abcd"));
+        CHECK(r.find("400") != std::string::npos);                                  // 4 chars = chhota
+        r = http(w, l, n, getReq("/", good)); tok = csrfOf(r);
+        r = http(w, l, n, postReq("/password", good, "csrf=" + tok + "&cpass=12345&npass=12345&npass2=12345"));
+        CHECK(r.find("400") != std::string::npos);                                  // same as current
+        r = http(w, l, n, postReq("/password", good, "csrf=" + tok + "&cpass=12345&npass=newpass1&npass2=newpass1"));
+        CHECK(r.find("403") != std::string::npos);                                  // csrf ek hi baar
+        r = http(w, l, n, getReq("/", good)); tok = csrfOf(r);
+        r = http(w, l, n, postReq("/password", good, "csrf=" + tok + "&cpass=12345&npass=newpass1&npass2=newpass1"));
+        CHECK(r.find("Password Changed") != std::string::npos);
+        settingsGet(n); CHECK(strcmp(n.adminPass, "newpass1") == 0 && !settingsUsingDefaultPassword());
 
         // old password ab kaam nahi karta
         r = http(w, l, n, getReq("/", good)); CHECK(r.find("401") != std::string::npos);
         const std::string good2 = auth("admin", "newpass1");
-        r = http(w, l, n, getReq("/", good2)); CHECK(r.find("200 OK") != std::string::npos && r.find("Default password") == std::string::npos);
+        r = http(w, l, n, getReq("/", good2)); CHECK(r.find("200 OK") != std::string::npos && r.find("factory default password") == std::string::npos);
         // wrong user
         r = http(w, l, n, getReq("/", auth("root", "newpass1"))); CHECK(r.find("401") != std::string::npos);
 
@@ -240,8 +262,11 @@ int main()
         CHECK(ok);
         ok = settingsUpdate([](Settings &x) { x.unitId = 0; return true; }, err, sizeof err);
         CHECK(!ok); settingsGet(n); CHECK(n.unitId == 33);                // reject hone par kuch commit nahi
-        settingsFactoryReset(); settingsGet(n);
-        CHECK(n.unitId == MB_DEFAULT_UNIT && settingsIsDefaultPassword());
+        // naya password restart ke baad bhi (flash se) load hota hai
+        settingsInit(); settingsGet(n); CHECK(strcmp(n.adminPass, "newpass1") == 0 && !settingsUsingDefaultPassword());
+        CHECK(settingsFactoryReset(err, sizeof err)); settingsGet(n);
+        CHECK(n.unitId == MB_DEFAULT_UNIT && strcmp(n.adminPass, "12345") == 0 && settingsUsingDefaultPassword());
+        settingsInit(); settingsGet(n); CHECK(strcmp(n.adminPass, "12345") == 0);   // reset ke baad reboot par bhi default
     }
     printf("NET/WEB TESTS OK (%d checks)\n", g_pass);
     return 0;

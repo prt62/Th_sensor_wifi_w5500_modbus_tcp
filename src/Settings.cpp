@@ -12,7 +12,7 @@
 #include "esp_random.h"
 #endif
 
-// Sirf PURANE firmware ke "default password" ko pehchanne ke liye: flash me ye mile to use credential NAHI maana jaata.
+// Purane firmware ka default "123456": flash me ye mile to use user ka password nahi maana jaata -> naya default (12345) lagta hai.
 static const char LEGACY_DEFAULT_PASS[] = "123456";
 static const char CODE_ALPHA[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 32 symbols, 0/O/1/I nahi
 
@@ -62,7 +62,7 @@ void settingsDefaults(Settings &s)
     s.mbPort = MB_DEFAULT_PORT;
     s.allowIp[0] = '\0';
     s.webEnabled = true;
-    s.adminPass[0] = '\0'; // koi universal default nahi: credential settingsInit()/factory reset lagata hai
+    copyStr(s.adminPass, sizeof(s.adminPass), DEFAULT_ADMIN_PASS); // factory default 12345 (config.h)
 }
 
 bool passwordAcceptable(const char *p)
@@ -70,7 +70,7 @@ bool passwordAcceptable(const char *p)
     if (p == NULL)
         return false;
     size_t l = strlen(p);
-    if (l < 6 || l > 31)
+    if (l < PASS_MIN_LEN || l > PASS_MAX_LEN)
         return false;
     if (!isPrintableAscii(p, false))
         return false;
@@ -86,8 +86,6 @@ bool passwordStrongEnough(const char *p)
     for (size_t i = 0; i < sizeof(WEAK) / sizeof(WEAK[0]); i++)
         if (strcasecmp(p, WEAK[i]) == 0)
             return false;
-    if (s_haveSetupCode && strcmp(p, s_setupCode) == 0) // setup code ko hi password rakhna = kuch badla hi nahi
-        return false;
     bool allSame = true;
     for (const char *q = p + 1; *q; q++)
         if (*q != p[0])
@@ -266,25 +264,18 @@ static bool readSetupCode(char *out, size_t n)
     return true;
 }
 
-static void placeUnknownPassword(Settings &s) // CRED_LOCKED: koi nahi jaanta, auth kabhi match nahi
+static void placeUnknownPassword(Settings &s) // sirf mutex-failure path: koi nahi jaanta, auth kabhi match nahi
 {
     for (int i = 0; i < 24; i++)
         s.adminPass[i] = CODE_ALPHA[esp_random() & 31u];
     s.adminPass[24] = '\0';
 }
 
-static void placeSetupCredential(Settings &s)
+// Default password (12345) lagao. Flash me nahi likhte - jab tak user khud na badle, default hi rehta hai.
+static void placeDefaultCredential(Settings &s)
 {
-    if (s_haveSetupCode)
-    {
-        copyStr(s.adminPass, sizeof(s.adminPass), s_setupCode);
-        s_cred.store(CRED_SETUP);
-    }
-    else
-    {
-        placeUnknownPassword(s);
-        s_cred.store(CRED_LOCKED);
-    }
+    copyStr(s.adminPass, sizeof(s.adminPass), DEFAULT_ADMIN_PASS);
+    s_cred.store(CRED_SETUP);
 }
 
 static void loadCredentials(Settings &s)
@@ -293,7 +284,7 @@ static void loadCredentials(Settings &s)
     s_setupCode[0] = '\0';
     if (s_nvsReady)
     {
-        s_haveSetupCode = readSetupCode(s_setupCode, sizeof(s_setupCode));
+        s_haveSetupCode = readSetupCode(s_setupCode, sizeof(s_setupCode)); // optional: sirf BT pairing PIN
 #if DEV_PRINT_SETUP_CODE
         if (!s_haveSetupCode)
         {
@@ -306,14 +297,14 @@ static void loadCredentials(Settings &s)
     buf[0] = '\0';
     if (s_nvsReady)
         s_prefs.getString("bt_pass", buf, sizeof(buf));
-    bool stored = strlen(buf) >= 1 && strlen(buf) <= 31 && isPrintableAscii(buf, false) && !strchr(buf, '#');
-    if (stored && !constTimeEquals(buf, LEGACY_DEFAULT_PASS, 32))
+    bool stored = strlen(buf) >= 1 && strlen(buf) <= PASS_MAX_LEN && isPrintableAscii(buf, false) && !strchr(buf, '#');
+    if (stored && !constTimeEquals(buf, LEGACY_DEFAULT_PASS, 32) && !constTimeEquals(buf, DEFAULT_ADMIN_PASS, 32))
     {
-        copyStr(s.adminPass, sizeof(s.adminPass), buf); // legacy kam-length passwords load par tolerate; badalne par policy lagti hai
+        copyStr(s.adminPass, sizeof(s.adminPass), buf); // user ka apna password
         s_cred.store(CRED_NORMAL);
         return;
     }
-    placeSetupCredential(s); // flash me "123456" ho ya kuch na ho: use credential nahi maana jaata
+    placeDefaultCredential(s); // kuch saved nahi / purana "123456" / "12345" -> default 12345
 }
 
 static void loadAndSanitize(Settings &s)
@@ -406,7 +397,8 @@ uint32_t settingsVersion()
 }
 
 CredState settingsCredState() { return (CredState)s_cred.load(); }
-bool settingsMustChangePassword() { return s_cred.load() != CRED_NORMAL; }
+bool settingsMustChangePassword() { return false; } // default password se bhi poora config allowed (sirf warning)
+bool settingsUsingDefaultPassword() { return s_cred.load() == CRED_SETUP; }
 
 bool settingsGetPairingPin(char *out, size_t n)
 {
@@ -440,26 +432,22 @@ bool settingsTxnCommit(const Settings &work, char *err, size_t errLen, bool *per
     bool ok = settingsValidate(work, err, errLen);
     bool pwChanged = strcmp(work.adminPass, s_cur.adminPass) != 0;
     CredState st = (CredState)s_cred.load();
-    if (ok && pwChanged && (!passwordAcceptable(work.adminPass) || !passwordStrongEnough(work.adminPass)))
+    if (ok && pwChanged && (!passwordAcceptable(work.adminPass) || !passwordStrongEnough(work.adminPass) ||
+                            strcmp(work.adminPass, DEFAULT_ADMIN_PASS) == 0))
     {
-        appendErr(err, errLen, "Password must be 6-31 printable chars (no spaces, no '#') and not a common/default password.");
+        appendErr(err, errLen, "Password must be 5-31 printable chars (no spaces, no '#'), not the default 12345 and not a common password.");
         ok = false;
     }
     if (ok && st == CRED_LOCKED)
     {
-        appendErr(err, errLen, "Device is not provisioned: remote configuration is disabled (provision a setup code over USB).");
-        ok = false;
-    }
-    if (ok && st != CRED_NORMAL && !pwChanged)
-    {
-        appendErr(err, errLen, "Setup mode: set a new device password first.");
+        appendErr(err, errLen, "Settings subsystem error: configuration disabled. Restart the device.");
         ok = false;
     }
     bool stored = false;
     if (ok)
     {
         bool portChanged = (work.mbPort != s_cur.mbPort);
-        stored = persist(work, st == CRED_NORMAL || pwChanged);
+        stored = persist(work, st == CRED_NORMAL || pwChanged); // default password flash me nahi likha jaata
         if (!stored && portChanged)
         {
             // Port sirf restart par lagta hai: flash me na jaye to restart par purana port wapas aayega. Change reject karo
@@ -509,11 +497,6 @@ bool settingsFactoryReset(char *err, size_t errLen)
         appendErr(err, errLen, "NVS unavailable: factory reset not possible.");
         ok = false;
     }
-    else if (!s_haveSetupCode)
-    {
-        appendErr(err, errLen, "No setup code provisioned: reset would lock out remote access. Provision the device first.");
-        ok = false;
-    }
     else
     {
         bool cleared = s_prefs.clear();
@@ -536,7 +519,7 @@ bool settingsFactoryReset(char *err, size_t errLen)
     if (ok)
     {
         settingsDefaults(s_cur);
-        placeSetupCredential(s_cur); // universal default nahi: per-device setup code, aur sirf password badalne tak
+        placeDefaultCredential(s_cur); // password wapas default 12345
         s_lastPersistOk.store(true);
         s_ver.fetch_add(1);
     }

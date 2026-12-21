@@ -45,7 +45,8 @@ MbFrameResult mbProcessFrame(const uint8_t *rx, size_t rxLen,
     *consumed = total;
 
     // Modbus-TCP implementation guide: directly-addressed server should answer unit 0xFF too.
-    if (rx[6] != unitId && rx[6] != 0xFF)
+    // Bahut se SCADA/Modbus-TCP masters default unit ID 0 bhejte hain -> 0 ko bhi jawab do (TCP par broadcast nahi hota).
+    if (rx[6] != unitId && rx[6] != 0xFF && rx[6] != 0x00)
         return MB_FRAME_OK; // doosre slave ke liye: chup raho
 
     uint8_t fc = rx[7];

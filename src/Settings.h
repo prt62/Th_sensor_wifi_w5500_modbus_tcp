@@ -9,10 +9,11 @@
 //  Persistence: har commit ka natija us call ko hi wapas milta hai (bool *persisted). "Applied in RAM" aur
 //  "stored in flash" alag cheezein hain - kisi ko bhi "saved" tabhi bolo jab persisted == true.
 //
-//  Credentials (docs/PROVISIONING.md): koi universal default password nahi.
+//  Credentials:
 //   CRED_NORMAL : user ka set kiya hua password flash me hai.
-//   CRED_SETUP  : password abhi set nahi hua; per-device setup code (label) se login, sirf password badalne ki ijazat.
-//   CRED_LOCKED : na password na setup code (unprovisioned) -> remote admin band (fail closed). USB se provision karo.
+//   CRED_SETUP  : default password (config.h DEFAULT_ADMIN_PASS = "12345") chal raha hai. Login + saari settings allowed,
+//                 page/BT sirf "password badlo" warning dikhate hain. FACTORY# ke baad bhi yahi state.
+//   CRED_LOCKED : sirf internal error (settings mutex fail) -> remote admin band, device reboot karta hai.
 // ============================================================================
 #include <Arduino.h>
 
@@ -31,23 +32,24 @@ struct Settings
     uint16_t mbPort;       // Modbus TCP port
     char     allowIp[16];  // "" = koi bhi client; warna sirf ye IP
     bool     webEnabled;   // device-IP wala config page
-    char     adminPass[32];// web (user "admin") + Bluetooth AUTH password (CRED_SETUP me = setup code, RAM-only)
+    char     adminPass[32];// web (user "admin") + Bluetooth AUTH password (default "12345")
 };
 
 enum CredState : uint8_t { CRED_NORMAL = 0, CRED_SETUP = 1, CRED_LOCKED = 2 };
 
 bool      settingsInit();                       // false = mutex ban nahi paya (fatal: caller reboot kare)
-void      settingsDefaults(Settings &s);        // adminPass KHALI - credential settingsInit/FactoryReset lagate hain
+void      settingsDefaults(Settings &s);        // adminPass = DEFAULT_ADMIN_PASS
 void      settingsGet(Settings &out);
 uint32_t  settingsVersion();
 
 bool      settingsValidate(const Settings &s, char *err, size_t errLen);
 bool      validateStaticSet(const char *ip, const char *sn, const char *gw, const char *dns, char *err, size_t errLen);
-bool      passwordAcceptable(const char *p);    // format: 6..31 printable, no space, no '#'
-bool      passwordStrongEnough(const char *p);  // "123456"/setup code/common weak/all-same-char reject
+bool      passwordAcceptable(const char *p);    // format: 5..31 printable, no space, no '#'
+bool      passwordStrongEnough(const char *p);  // common weak / all-same-char reject
 CredState settingsCredState();
-bool      settingsMustChangePassword();         // state != CRED_NORMAL
-bool      settingsGetPairingPin(char *out, size_t n); // setup code (BT legacy PIN). Kabhi log/reply me mat daalo.
+bool      settingsMustChangePassword();         // ab hamesha false (default password se bhi config allowed)
+bool      settingsUsingDefaultPassword();       // true = abhi default 12345 chal raha hai
+bool      settingsGetPairingPin(char *out, size_t n); // optional factory setup code (BT legacy PIN). Kabhi log/reply me mat daalo.
 
 // transaction API (settingsUpdate() ke liye)
 bool      settingsTxnBegin(Settings &work);     // false = mutex nahi (kuch lock nahi hua, Abort/Commit mat bulao)

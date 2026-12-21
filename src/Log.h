@@ -17,7 +17,7 @@ void btReplyf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void btReplyPrivate(const char *msg);
 void btReplyfPrivate(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
-void btBegin(const char *name);         // fixed pairing PIN (setup code) set + bonded-peer enforcement register
+void btBegin(const char *name);         // optional fixed pairing PIN (factory setup code) + bonded-peer enforcement register
 void btService();                       // BT task se har loop: naye peer ka bond check (BT_REQUIRE_BONDING)
 bool btHasClient();                     // true sirf jab peer allowed ho (bonded)
 int  btAvailable();

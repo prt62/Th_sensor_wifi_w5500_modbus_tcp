@@ -479,6 +479,8 @@ void WebConfig::route(const Settings &s, const char *method, const char *path,
         sendStatusJson(s);
     else if (strcmp(method, "POST") == 0 && strcmp(path, "/save") == 0)
         handleSave(body, bodyLen);
+    else if (strcmp(method, "POST") == 0 && strcmp(path, "/password") == 0)
+        handlePassword(s, body, bodyLen);
     else
         sendSimple(404, "Not found", "No such page.");
 }
@@ -523,9 +525,9 @@ void WebConfig::sendPage(const Settings &s)
     o.str(DEVICE_BRAND);
     o.str(" T&amp;H Sensor Setup</h2>");
 
-    if (settingsMustChangePassword())
-        o.str("<div class='warn'>Setup mode: this device has no password of its own yet. Set a new password below "
-              "(settings cannot be saved until you do).</div>");
+    if (settingsUsingDefaultPassword())
+        o.str("<div class='warn'>You are using the factory default password (12345). "
+              "Please change it in the <b>Change Password</b> section below.</div>");
 
     // ---- live status ----
     o.str("<div class='st'><div>");
@@ -581,14 +583,23 @@ void WebConfig::sendPage(const Settings &s)
 
     // ---- Security ----
     o.str("<div class='sec'>Security</div>");
-    o.str("<label>New Password <small>(6-31 chars, blank = keep; also used for Bluetooth AUTH)</small></label>"
-          "<input type='password' name='npass' maxlength='31' autocomplete='new-password'>"
-          "<label>Confirm New Password</label><input type='password' name='npass2' maxlength='31' autocomplete='new-password'>");
     o.str("<label>This web page</label><select name='web'>");
     o.f("<option value='1'%s>Enabled</option><option value='0'%s>Disabled (re-enable via Bluetooth WEB,1#)</option></select>",
         selAttr(s.webEnabled), selAttr(!s.webEnabled));
 
     o.str("<button type='submit' class='btn'>Save &amp; Restart</button></form>");
+
+    // ---- Change password (alag form: restart nahi hota) ----
+    o.str("<form action='/password' method='POST' autocomplete='off'>");
+    o.str("<input type='hidden' name='csrf' value='"); o.esc(tok); o.str("'>");
+    o.str("<div class='sec'>Change Password</div>"
+          "<small>Login user: <b>admin</b>. The same password is used for Bluetooth AUTH. Factory default: 12345.</small>"
+          "<label>Current Password</label><input type='password' name='cpass' maxlength='31' autocomplete='current-password' required>"
+          "<label>New Password <small>(5-31 chars, no spaces, no '#')</small></label>"
+          "<input type='password' name='npass' minlength='5' maxlength='31' autocomplete='new-password' required>"
+          "<label>Confirm New Password</label>"
+          "<input type='password' name='npass2' minlength='5' maxlength='31' autocomplete='new-password' required>"
+          "<button type='submit' class='btn'>Change Password</button></form>");
 
     // ---- register map ----
     o.str("<div class='sec'>Modbus Register Map</div><table><tr><th>Addr</th><th>Parameter</th><th>Type</th><th>Scale</th></tr>"
@@ -611,7 +622,7 @@ void WebConfig::handleSave(const char *body, size_t n)
     csrf_[0] = '\0'; // ek token ek hi baar
 
     char unit[8], port[8], allow[24], mode[4], dhcp[4], ip[24], sn[24], gw[24], dns[24];
-    char ssid[40], wpass[72], wclear[4], npass[40], npass2[40], web[4], fo[4];
+    char ssid[40], wpass[72], wclear[4], web[4], fo[4];
     formGet(body, n, "unit", unit, sizeof(unit));
     formGet(body, n, "mbport", port, sizeof(port));
     formGet(body, n, "allow", allow, sizeof(allow));
@@ -624,8 +635,6 @@ void WebConfig::handleSave(const char *body, size_t n)
     formGet(body, n, "ssid", ssid, sizeof(ssid));
     formGet(body, n, "wpass", wpass, sizeof(wpass));
     formGet(body, n, "wclear", wclear, sizeof(wclear));
-    formGet(body, n, "npass", npass, sizeof(npass));
-    formGet(body, n, "npass2", npass2, sizeof(npass2));
     formGet(body, n, "web", web, sizeof(web));
     formGet(body, n, "fo", fo, sizeof(fo));
 
@@ -634,10 +643,8 @@ void WebConfig::handleSave(const char *body, size_t n)
     char err[200];
     err[0] = '\0';
     bool persisted = false;
-    const bool mustChange = settingsMustChangePassword(); // mutex ke BAHAR (lambda ke andar settings API nahi bulana)
 
     bool ok = settingsUpdate([&](Settings &s) -> bool {
-        if (mustChange && npass[0] == '\0') { copyStr(localErr, sizeof(localErr), "Setup mode: set a new password first."); return false; }
         char *e;
         long u = strtol(unit, &e, 10);
         if (unit[0] == '\0' || *e != '\0' || u < 1 || u > 247) { copyStr(localErr, sizeof(localErr), "Slave ID must be 1-247."); return false; }
@@ -645,8 +652,8 @@ void WebConfig::handleSave(const char *body, size_t n)
         if (port[0] == '\0' || *e != '\0' || p < 1 || p > 65535) { copyStr(localErr, sizeof(localErr), "Modbus port must be 1-65535."); return false; }
         s.unitId = (uint8_t)u;
         s.mbPort = (uint16_t)p;
-        copyStr(s.allowIp, sizeof(s.allowIp), allow[0] ? allow : "");
         if (strlen(allow) > 15) { copyStr(localErr, sizeof(localErr), "Allowed client IP invalid."); return false; }
+        copyStr(s.allowIp, sizeof(s.allowIp), allow);
 
         long m = strtol(mode, &e, 10);
         s.commMode = (uint8_t)((m == 1 || m == 2) ? m : 0);
@@ -668,12 +675,6 @@ void WebConfig::handleSave(const char *body, size_t n)
         else if (wpass[0] != '\0')
             copyStr(s.wifiPass, sizeof(s.wifiPass), wpass);
 
-        if (npass[0] != '\0' || npass2[0] != '\0')
-        {
-            if (strcmp(npass, npass2) != 0) { copyStr(localErr, sizeof(localErr), "New passwords do not match."); return false; }
-            if (!passwordAcceptable(npass)) { copyStr(localErr, sizeof(localErr), "Password must be 6-31 printable chars, no spaces, no '#'."); return false; }
-            copyStr(s.adminPass, sizeof(s.adminPass), npass);
-        }
         s.webEnabled = (strcmp(web, "0") != 0);
         s.failover = (strcmp(fo, "0") != 0);
         return true;
@@ -724,4 +725,63 @@ void WebConfig::handleSave(const char *body, size_t n)
     o.flush();
     logLine("[WEB] Settings saved. Restarting...");
     requestRestart(2000);
+}
+
+// POST /password : current password check + naya password save. Restart nahi; browser naye password se dobara login maangta hai.
+void WebConfig::handlePassword(const Settings &cur, const char *body, size_t n)
+{
+    char tok[40];
+    formGet(body, n, "csrf", tok, sizeof(tok));
+    if (!csrfValid(tok))
+    {
+        sendSimple(403, "Session expired", "Please reload the page and try again.");
+        return;
+    }
+    csrf_[0] = '\0';
+
+    char cpass[40], npass[40], npass2[40];
+    formGet(body, n, "cpass", cpass, sizeof(cpass));
+    formGet(body, n, "npass", npass, sizeof(npass));
+    formGet(body, n, "npass2", npass2, sizeof(npass2));
+
+    const char *bad = nullptr;
+    if (!constTimeEquals(cpass, cur.adminPass, 32))
+        bad = "Current password is wrong.";
+    else if (strcmp(npass, npass2) != 0)
+        bad = "New passwords do not match.";
+    else if (!passwordAcceptable(npass))
+        bad = "Password must be 5-31 printable chars, no spaces, no '#'.";
+    else if (strcmp(npass, cur.adminPass) == 0)
+        bad = "New password must be different from the current password.";
+    if (bad)
+    {
+        memset(cpass, 0, sizeof(cpass)); memset(npass, 0, sizeof(npass)); memset(npass2, 0, sizeof(npass2));
+        sendSimple(400, "Password not changed", bad);
+        return;
+    }
+
+    char err[200];
+    err[0] = '\0';
+    bool persisted = false;
+    bool ok = settingsUpdate([&](Settings &s) -> bool {
+        copyStr(s.adminPass, sizeof(s.adminPass), npass);
+        return true;
+    }, err, sizeof(err), &persisted);
+    memset(cpass, 0, sizeof(cpass)); memset(npass, 0, sizeof(npass)); memset(npass2, 0, sizeof(npass2));
+
+    if (!ok)
+    {
+        sendSimple(400, "Password not changed", err[0] ? err : "Rejected.");
+        return;
+    }
+    if (!persisted)
+    {
+        sendSimple(200, "Password changed - NOT saved",
+                   "The new password works now, but flash storage is unavailable, so it will be LOST at the next restart.");
+        logLine("[WEB] Password changed in RAM only (NVS problem).");
+        return;
+    }
+    sendSimple(200, "Password Changed",
+               "The new password is saved (web + Bluetooth). Open the page again and log in with user admin and the new password.");
+    logLine("[WEB] Admin password changed.");
 }

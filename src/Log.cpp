@@ -206,7 +206,7 @@ void btService()
         while (s_bt.available() > 0) // is dauraan aaya data phenk do
             s_bt.read();
     }
-    logLine("[BT_SEC] Unpaired Bluetooth peer rejected (pair first; PIN = setup code on label).");
+    logLine("[BT_SEC] Unpaired Bluetooth peer rejected (pair the phone with the device first).");
 #endif
 }
 

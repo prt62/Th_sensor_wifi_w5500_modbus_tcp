@@ -4,7 +4,7 @@
 // ============================================================================
 #include <Arduino.h>
 
-#define FW_VERSION      "V18.0-MBTCP"
+#define FW_VERSION      "V18.1-MBTCP"
 #define DEVICE_BRAND    "Ajeevi"            // BT name / AP name / web page title me use hota hai
 #define DEVICE_MODEL    "AJV-IOT-TEM-001"
 #define NVS_NAMESPACE   "sensor_app"        // purane firmware wala hi namespace (settings compatible)
@@ -63,9 +63,16 @@
 #define AUTH_MAX_FAILS      5
 #define BT_RX_MAX           128
 
-// ---- Credential provisioning (docs/PROVISIONING.md) ------------------------------------------------------
+// ---- Admin password ---------------------------------------------------------------------------------------
+// Factory default password (web login user "admin" + Bluetooth AUTH). Web page ya BT "PASS,new#" se badal sakte ho.
+// Naya password flash (NVS) me save hota hai; FACTORY# reset karne par wapas yahi default lag jaata hai.
+#define DEFAULT_ADMIN_PASS  "12345"
+#define PASS_MIN_LEN        5
+#define PASS_MAX_LEN        31
+
+// ---- Credential provisioning (optional) -------------------------------------------------------------------
 #define NVS_PROV_NAMESPACE  "provision"     // factory-written, factory reset isko NAHI chhoota
-#define PROV_CODE_MIN       8               // per-device setup code (label par chhapa) = initial admin password + BT pairing PIN
+#define PROV_CODE_MIN       8               // optional per-device code: sirf Bluetooth pairing PIN (password nahi)
 #define PROV_CODE_MAX       15              // BluetoothSerial::setPin() 16-byte buffer me bounds-check nahi karta -> 15 se zyada kabhi nahi
 #ifndef DEV_PRINT_SETUP_CODE
 #define DEV_PRINT_SETUP_CODE 0              // 1 = SIRF bench builds: unprovisioned device par code generate karke USB serial par ek baar print
@@ -73,7 +80,7 @@
 
 // ---- Bluetooth link policy -------------------------------------------------------------------------------
 // BluetoothSerial (arduino-esp32 2.0.17) SPP server ko ESP_SPP_SEC_NONE se start karta hai. 1 = sirf BONDED (paired) peers allow,
-// baaki turant disconnect. Pairing PIN = setup code. Hardware par verify karna zaroori (docs/SECURITY.md).
+// baaki turant disconnect. Phone ko pehle device se pair karo (PIN maange to 1234, ya factory setup code agar diya ho).
 #ifndef BT_REQUIRE_BONDING
 #define BT_REQUIRE_BONDING  1
 #endif

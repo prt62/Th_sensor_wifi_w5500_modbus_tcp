@@ -7,6 +7,7 @@
 //   GET  /            : config page (Basic auth)
 //   GET  /status.json : live status (Basic auth)
 //   POST /save        : settings save + restart (Basic auth + CSRF token)
+//   POST /password    : password change (current password + CSRF), restart nahi
 class WebConfig
 {
 public:
@@ -26,6 +27,7 @@ private:
     void       sendPage(const Settings &s);
     void       sendStatusJson(const Settings &s);
     void       handleSave(const char *body, size_t bodyLen);
+    void       handlePassword(const Settings &cur, const char *body, size_t bodyLen);
     void       sendSimple(int code, const char *title, const char *msg, const char *extraHeader = nullptr);
     bool       csrfValid(const char *tok);
     void       csrfIssue(char *out, size_t n);

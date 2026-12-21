@@ -59,8 +59,8 @@ void doGet()
                  (unsigned)s.mbPort, (unsigned)s.unitId, s.allowIp[0] ? s.allowIp : "any",
                  s.webEnabled ? "enabled" : "disabled",
                  r.valid ? "OK" : "FAULT (registers report invalid markers)");
-        if (settingsMustChangePassword())
-            strncat(msg, "PASSWORD: NOT SET - setup mode (send PASS,new#)\r\n", sizeof(msg) - strlen(msg) - 1);
+        if (settingsUsingDefaultPassword())
+            strncat(msg, "PASSWORD: factory default (12345) - please change it (PASS,new#)\r\n", sizeof(msg) - strlen(msg) - 1);
         if (r.valid)
         {
             size_t l = strlen(msg);
@@ -140,11 +140,11 @@ void processCommand(char *cmd)
         }
         Settings s;
         settingsGet(s);
-        if (settingsCredState() == CRED_LOCKED) // unprovisioned: explicit refusal (placeholder password par nirbhar nahi)
+        if (settingsCredState() == CRED_LOCKED) // sirf internal settings error
         {
             authed = false;
             memset(&s, 0, sizeof(s));
-            btReply("[AUTH] Device is not provisioned: remote login disabled (provision a setup code over USB).");
+            btReply("[AUTH] Settings error: login disabled. Restart the device.");
             return;
         }
         if (constTimeEquals(cmd + 5, s.adminPass, sizeof(s.adminPass)))
@@ -154,6 +154,8 @@ void processCommand(char *cmd)
             lockRounds = 0;
             lastAuthMs = millis();
             btReply("[AUTH] SUCCESS. Device Unlocked for 5 mins.");
+            if (settingsUsingDefaultPassword())
+                btReply("[WARN] Default password 12345 in use. Change it: PASS,newpassword#");
         }
         else
         {
@@ -183,13 +185,6 @@ void processCommand(char *cmd)
         return;
     }
     lastAuthMs = millis();
-
-    // Setup mode (password abhi set nahi): sirf PASS aur HELP. Baaki sab password badalne ke baad.
-    if (settingsMustChangePassword() && strcmp(cmd, "HELP") != 0 && strncmp(cmd, "PASS,", 5) != 0)
-    {
-        btReply("[ERR] Setup mode: set a new device password first -> PASS,newpassword#");
-        return;
-    }
 
     if (strcmp(cmd, "HELP") == 0)
         doHelp();
@@ -226,7 +221,7 @@ void processCommand(char *cmd)
         if (settingsFactoryReset(err, sizeof(err)))
         {
             authed = false;
-            btReply("[CMD] FACTORY RESET done. Device is back in SETUP mode (setup code on label). Restarting...");
+            btReply("[CMD] FACTORY RESET done. Password is back to default 12345. Restarting...");
             requestRestart(800);
         }
         else
@@ -241,7 +236,7 @@ void processCommand(char *cmd)
     {
         const char *np = cmd + 5;
         if (!passwordAcceptable(np))
-            btReply("[ERR] Password must be 6-31 printable chars (no spaces, no '#').");
+            btReply("[ERR] Password must be 5-31 printable chars (no spaces, no '#').");
         else
         {
             bool ok = settingsUpdate([np](Settings &s) { copyStr(s.adminPass, sizeof(s.adminPass), np); return true; }, err, sizeof(err), &persisted);

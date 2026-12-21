@@ -119,18 +119,18 @@ int main()
 
     // ---------------- NetPolicy ----------------
     const uint32_t FO = 60000;
-    CHECK(netSelectInterface(1, 1, false, true, false, 0, FO) == 2);   // LAN cut, wifi backup
-    CHECK(netSelectInterface(1, 1, false, false, false, 0, FO) == 1);  // wifi configured nahi -> LAN par hi
-    CHECK(netSelectInterface(1, 2, true, true, true, 0, FO) == 1);     // LAN back
-    CHECK(netSelectInterface(2, 2, true, true, false, 61000, FO) == 1);// wifi 60s down + LAN up
-    CHECK(netSelectInterface(2, 2, true, true, false, 1000, FO) == 2);
-    CHECK(netSelectInterface(2, 2, false, true, false, 90000, FO) == 2);
-    CHECK(netSelectInterface(2, 1, true, true, true, 0, FO) == 2);     // wifi restored
-    CHECK(netSelectInterface(2, 1, false, true, false, 0, FO) == 2);   // LAN backup lost
-    CHECK(netSelectInterface(2, 1, true, true, false, 0, FO) == 1);
-    CHECK(netSelectInterface(2, 2, true, false, false, 0, FO) == 1);   // SSID set nahi + LAN link -> turant LAN
-    CHECK(netSelectInterface(2, 2, false, false, false, 0, FO) == 2);  // SSID nahi, LAN link bhi nahi -> wahin
-    CHECK(netSelectInterface(2, 2, true, true, false, 0, FO) == 2);    // SSID set hai -> Wi-Fi ko mauka
+    CHECK(netSelectInterface(1, 1, false, false, true, false, 0, FO, true) == 2);   // LAN cut, wifi backup
+    CHECK(netSelectInterface(1, 1, false, false, false, false, 0, FO, true) == 1);  // wifi configured nahi -> LAN par hi
+    CHECK(netSelectInterface(1, 2, true, true, true, true, 0, FO, true) == 1);     // LAN back
+    CHECK(netSelectInterface(2, 2, true, true, true, false, 61000, FO, true) == 1);// wifi 60s down + LAN up
+    CHECK(netSelectInterface(2, 2, true, true, true, false, 1000, FO, true) == 2);
+    CHECK(netSelectInterface(2, 2, false, false, true, false, 90000, FO, true) == 2);
+    CHECK(netSelectInterface(2, 1, true, true, true, true, 0, FO, true) == 2);     // wifi restored
+    CHECK(netSelectInterface(2, 1, false, false, true, false, 0, FO, true) == 2);   // LAN backup lost
+    CHECK(netSelectInterface(2, 1, true, true, true, false, 0, FO, true) == 1);
+    CHECK(netSelectInterface(2, 2, true, true, false, false, 0, FO, true) == 1);   // SSID set nahi + LAN link -> turant LAN
+    CHECK(netSelectInterface(2, 2, false, false, false, false, 0, FO, true) == 2);  // SSID nahi, LAN link bhi nahi -> wahin
+    CHECK(netSelectInterface(2, 2, true, true, true, false, 0, FO, true) == 2);    // SSID set hai -> Wi-Fi ko mauka
 
     printf("ALL OK (%d checks)\n", g_pass);
     return 0;

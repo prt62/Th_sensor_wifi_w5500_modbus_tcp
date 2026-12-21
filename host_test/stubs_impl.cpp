@@ -23,7 +23,7 @@ uint64_t EspClass::getEfuseMac() { return 0x112233445566ULL; }
 
 static std::map<std::string, std::string> g_nvs;
 bool Preferences::begin(const char *, bool) { return true; }
-void Preferences::clear() { g_nvs.clear(); }
+bool Preferences::clear() { g_nvs.clear(); return true; }
 size_t Preferences::getString(const char *k, char *v, size_t n) { auto it = g_nvs.find(k); if (it == g_nvs.end()) return 0; strncpy(v, it->second.c_str(), n - 1); v[n - 1] = 0; return it->second.size(); }
 size_t Preferences::putString(const char *k, const char *v) { g_nvs[k] = v; return strlen(v); }
 uint8_t Preferences::getUChar(const char *k, uint8_t d) { auto it = g_nvs.find(k); return it == g_nvs.end() ? d : (uint8_t)atoi(it->second.c_str()); }
@@ -34,6 +34,7 @@ int32_t Preferences::getInt(const char *k, int32_t d) { auto it = g_nvs.find(k);
 size_t Preferences::putInt(const char *k, int32_t v) { g_nvs[k] = std::to_string(v); return 4; }
 
 bool BluetoothSerial::begin(const char *) { return true; }
+bool BluetoothSerial::setPin(const char *) { return true; }
 bool BluetoothSerial::hasClient() { return false; }
 int BluetoothSerial::available() { return 0; }
 int BluetoothSerial::read() { return -1; }
